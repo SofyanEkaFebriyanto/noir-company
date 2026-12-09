@@ -6,7 +6,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from core import actions as actions_mod
-from core import audit, budget, bus, context, llm, profiles
+from core import audit, budget, bus, context, llm, profiles, tasks
 
 WIB = timezone(timedelta(hours=7), "WIB")
 MAX_MEMORY_FILE = 64 * 1024
@@ -237,7 +237,8 @@ class Scheduler:
             left = budget.remaining(self.conn, division, bcfg)
             messages = context.build_messages(
                 profile, self.policy_text, inbox, left, step_results,
-                peers=peers)
+                peers=peers,
+                active_tasks=tasks.active_for(self.conn, division))
             priority = (llm.PRIO_BOS if reason == "bos"
                         else llm.PRIO_TASK if inbox
                         else llm.PRIO_HEARTBEAT)
@@ -333,6 +334,41 @@ class Scheduler:
                 self.wake(to, f"pesan dari {division}",
                           priority=llm.PRIO_TASK)
             return f"Pesan terkirim ke {to} di thread {thread_id}."
+        if action.type == "create_task":
+            owner = action.params["owner"]
+            if owner not in profiles.list_divisions(self.agents_dir):
+                return f"Gagal: divisi pemilik {owner!r} tidak ada."
+            parent_id = action.params.get("parent_id")
+            if parent_id is not None:
+                parent = tasks.get(self.conn, parent_id)
+                if parent is None or parent["owner"] != division:
+                    return ("Gagal: parent_id harus task milikmu "
+                            "sendiri.")
+            try:
+                task_id = tasks.create(
+                    self.conn, action.params["title"],
+                    action.params.get("description", ""), owner, division,
+                    parent_id=parent_id, cfg=self.cfg.get("tasks"))
+            except tasks.TaskRejected as e:
+                return f"Gagal buat task: {e}"
+            audit.log(self.conn, division, "create_task",
+                      {"task": task_id, "owner": owner,
+                       "title": str(action.params["title"])[:120]})
+            if owner != division:
+                self.wake(owner, f"task dari {division}",
+                          priority=llm.PRIO_TASK)
+            return f"Task #{task_id} dibuat untuk {owner}."
+        if action.type == "update_task":
+            try:
+                task = tasks.update(
+                    self.conn, action.params["task_id"], division,
+                    status=action.params["status"],
+                    result=action.params.get("result"))
+            except tasks.TaskRejected as e:
+                return f"Gagal update task: {e}"
+            audit.log(self.conn, division, "update_task",
+                      {"task": task["id"], "status": task["status"]})
+            return f"Task #{task['id']} sekarang {task['status']}."
         if action.type == "report":
             if not budget.try_consume_message(self.conn, division, bcfg):
                 return "Gagal: budget pesan hari ini habis, laporan ditahan."

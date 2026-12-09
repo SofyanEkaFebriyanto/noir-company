@@ -75,3 +75,68 @@ class TestTasks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAgentTaskActions(unittest.TestCase):
+    def test_agent_delegates_and_peer_wakes_with_task_context(self):
+        from tests.test_heartbeat import make_company
+        from core import context, profiles
+        with tempfile.TemporaryDirectory() as d:
+            replies = [
+                '{"action":"create_task","title":"Cek tren AI",'
+                '"description":"3 tren minggu ini","owner":"research"}',
+                '{"action":"sleep"}']
+            conn, q, sched = make_company(d, replies)
+            try:
+                sched.run_wake("marketing", "test")
+                active = tasks.active_for(conn, "research")
+                self.assertEqual(len(active), 1)
+                self.assertEqual(active[0]["created_by"], "marketing")
+                # research terbangun (wake antre) dan konteksnya memuat task
+                self.assertIn("research", sched._queued)
+                profile = profiles.load_profile(sched.agents_dir, "research")
+                msgs = context.build_messages(
+                    profile, "POLICY", [], {"llm_calls": 9, "messages": 9},
+                    [], peers=[], active_tasks=active)
+                self.assertIn("Cek tren AI", msgs[1]["content"])
+            finally:
+                q.stop()
+
+    def test_agent_cannot_update_others_task(self):
+        from tests.test_heartbeat import make_company
+        with tempfile.TemporaryDirectory() as d:
+            conn, q, sched = make_company(d, [])
+            try:
+                tid = tasks.create(conn, "milik research", "", "research",
+                                   "bos", cfg=CFG)
+                sched.cfg["lane"]["mock_replies"] = [
+                    '{"action":"update_task","task_id":%d,'
+                    '"status":"selesai","result":"nyolong"}' % tid,
+                    '{"action":"sleep"}']
+                sched.run_wake("marketing", "test")
+                self.assertEqual(tasks.get(conn, tid)["status"], "baru")
+            finally:
+                q.stop()
+
+    def test_delegation_chain_stops_at_depth(self):
+        from tests.test_heartbeat import make_company
+        with tempfile.TemporaryDirectory() as d:
+            conn, q, sched = make_company(d, [])
+            try:
+                # rantai manual sampai depth 3, lalu agent coba delegasi lagi
+                parent = tasks.create(conn, "0", "", "marketing", "bos",
+                                      cfg=CFG)
+                for i in range(3):
+                    parent = tasks.create(conn, str(i + 1), "", "research",
+                                          "marketing", parent_id=parent,
+                                          cfg=CFG)
+                sched.cfg["lane"]["mock_replies"] = [
+                    '{"action":"create_task","title":"lagi",'
+                    '"description":"","owner":"marketing",'
+                    '"parent_id":%d}' % parent,
+                    '{"action":"sleep"}']
+                out = sched.run_wake("research", "test")
+                self.assertEqual(
+                    len(tasks.list_tasks(conn, owner="marketing")), 1)
+            finally:
+                q.stop()

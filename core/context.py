@@ -8,6 +8,14 @@ Jawab HANYA dengan satu blok JSON aksi, tanpa teks lain:
   {"action":"send_message","to":"<divisi>","thread_id":<id atau null>,"title":"<judul bila thread baru>","body":"<isi>"}
 - Laporan ke Bos:
   {"action":"report","title":"<judul>","body":"<isi laporan>"}
+- Buat task untuk dirimu atau delegasi ke kepala lain:
+  {"action":"create_task","title":"<judul>","description":"<detail>","owner":"<divisi>","parent_id":<id task induk atau null>}
+- Perbarui task milikmu (status: jalan/menunggu_approval/selesai/gagal; selesai wajib result):
+  {"action":"update_task","task_id":<id>,"status":"<status>","result":"<hasil bila selesai>"}
+- Pakai tool (tier baca: read_file, list_dir, search_text, fetch_url; tier tulis: write_file, append_file di folder divisimu):
+  {"action":"tool","name":"<nama tool>","args":{...}}
+- Minta persetujuan Bos untuk langkah yang menyentuh uang, kirim keluar, hapus data, atau data pelanggan:
+  {"action":"request_approval","kind":"uang|kirim_keluar|hapus|data_pelanggan","title":"<judul>","detail":"<rencana persisnya>","recommendation":"<rekomendasimu>","task_id":<id atau null>}
 - Catat ke memory pribadimu:
   {"action":"update_memory","append":"<catatan singkat>"}
 - Tidur (tidak ada kerjaan berguna saat ini):
@@ -15,13 +23,16 @@ Jawab HANYA dengan satu blok JSON aksi, tanpa teks lain:
 
 Satu aksi per langkah. Setelah aksi dijalankan kamu menerima hasilnya
 dan boleh lanjut langkah berikutnya, maks 8 langkah per bangun. Setiap
-langkah memotong budget harianmu. Kalau tidak ada yang berguna, tidur.
+langkah memotong budget harianmu. Brief yang belum tuntas berarti task
+belum selesai: kerjakan, delegasikan, atau laporkan terhalangnya sebelum
+tidur. Kalau tidak ada yang berguna, tidur.
 Jangan mengarang fakta; kalau butuh data yang tidak kamu punya, minta
 ke divisi terkait atau laporkan ke Bos apa adanya."""
 
 
 def build_messages(profile, policy_text, inbox, budget_left,
-                   step_results, peers=None):
+                   step_results, peers=None, active_tasks=None,
+                   pending_approvals=None):
     peers = peers or []
     peer_lines = "\n".join(
         f"- {p['division']}: {p['name']}" for p in peers
@@ -51,6 +62,18 @@ def build_messages(profile, policy_text, inbox, budget_left,
         inbox_text = "\n\n".join(parts)
     else:
         inbox_text = "(tidak ada pesan baru)"
+    task_lines = "\n".join(
+        f"- #{t['id']} [{t['status']}] {t['title']} "
+        f"(dari {t['created_by']})"
+        + (f": {str(t['description'])[:300]}" if t.get("description")
+           else "")
+        for t in (active_tasks or [])) or "(tidak ada task aktif)"
+    approval_lines = "\n".join(
+        f"- #{a['id']} [{a['kind']}] {a['title']} (menunggu Bos)"
+        for a in (pending_approvals or []))
+    approval_block = (
+        f"## Approval menunggu keputusan Bos\n\n{approval_lines}\n\n"
+        if approval_lines else "")
     steps = ""
     if step_results:
         steps = "\n\n## Hasil langkahmu barusan\n" + "\n".join(
@@ -58,6 +81,8 @@ def build_messages(profile, policy_text, inbox, budget_left,
     user = (
         f"## Memory pribadimu\n\n{memory_tail}\n\n"
         f"## Inbox belum dibaca\n\n{inbox_text}\n\n"
+        f"## Task aktif milikmu\n\n{task_lines}\n\n"
+        f"{approval_block}"
         f"## Sisa budget hari ini\n\n"
         f"Panggilan LLM: {budget_left.get('llm_calls', '?')}, "
         f"pesan terkirim: {budget_left.get('messages', '?')}"

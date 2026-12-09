@@ -7,13 +7,19 @@ import json
 import re
 from dataclasses import dataclass
 
-ACTION_TYPES = {"send_message", "report", "update_memory", "sleep"}
+ACTION_TYPES = {"send_message", "report", "update_memory",
+                "sleep", "create_task", "update_task",
+                "tool", "request_approval"}
 
 REQUIRED = {
     "send_message": ["to", "body"],
     "report": ["title", "body"],
     "update_memory": ["append"],
     "sleep": [],
+    "create_task": ["title", "owner"],
+    "update_task": ["task_id", "status"],
+    "tool": ["name"],
+    "request_approval": ["kind", "title", "detail"],
 }
 
 MAX_BODY = 8000
