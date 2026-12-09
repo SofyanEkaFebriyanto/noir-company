@@ -58,6 +58,7 @@ function renderAgents(agents) {
       <div class="status ${a.status}">${STATUS_LABEL[a.status] || a.status}</div>
       <div class="budget-bar"><div class="budget-fill" style="width:${pct}%"></div></div>
       <div class="budget-text">Sisa ${left} dari ${cap} panggilan LLM hari ini</div>
+      <div class="lane-text">${esc(a.lane_model || "")}</div>
       <div class="actions">
         <button data-verb="wake" data-agent="${a.id}">Bangunkan</button>
         ${killBtn}
@@ -104,6 +105,52 @@ function renderAudit(rows) {
   `).join("") || '<li class="muted">Belum ada aktivitas.</li>';
 }
 
+const TASK_STATUS = [
+  ["baru", "Baru"], ["jalan", "Jalan"],
+  ["menunggu_approval", "Menunggu approval"],
+  ["selesai", "Selesai"], ["gagal", "Gagal"],
+];
+const KIND_LABEL = {
+  uang: "Uang", kirim_keluar: "Kirim keluar",
+  hapus: "Hapus data", data_pelanggan: "Data pelanggan",
+};
+
+function renderTasks(tasks) {
+  const open = tasks.filter((t) => t.status !== "selesai" && t.status !== "gagal").length;
+  $("tasks-summary").textContent = open + " task terbuka dari " + tasks.length;
+  $("tasks").innerHTML = TASK_STATUS.map(([status, label]) => {
+    const items = tasks.filter((t) => t.status === status);
+    const cards = items.map((t) => `
+      <article class="task">
+        <div class="task-title">#${t.id} ${esc(t.title)}</div>
+        <div class="t-meta">${esc(t.owner)} · dari ${esc(t.created_by)}${t.parent_id ? " · anak #" + t.parent_id : ""}</div>
+        ${t.description ? `<div class="task-desc">${esc(t.description)}</div>` : ""}
+        ${t.result ? `<div class="task-result">${esc(t.result)}</div>` : ""}
+      </article>`).join("") || '<p class="muted task-empty">Kosong</p>';
+    return `<div class="task-col"><h3>${label} <span class="muted">${items.length}</span></h3>${cards}</div>`;
+  }).join("");
+}
+
+function renderApprovals(approvals) {
+  const pending = approvals.filter((a) => a.status === "pending");
+  $("approvals-section").hidden = pending.length === 0;
+  $("approvals-summary").textContent = pending.length + " menunggu keputusan";
+  $("approvals").innerHTML = pending.map((a) => `
+    <article class="approval">
+      <div class="approval-head">
+        <span class="kind">${esc(KIND_LABEL[a.kind] || a.kind)}</span>
+        <strong>#${a.id} ${esc(a.title)}</strong>
+        <span class="muted">dari ${esc(a.agent)}${a.task_id ? " · task #" + a.task_id : ""}</span>
+      </div>
+      <p class="approval-detail">${esc(a.detail)}</p>
+      ${a.recommendation ? `<p class="approval-reco">Rekomendasi ${esc(a.agent)}: ${esc(a.recommendation)}</p>` : ""}
+      <div class="approval-actions">
+        <button data-decide="approved" data-approval="${a.id}" class="approve">Setuju</button>
+        <button data-decide="rejected" data-approval="${a.id}" class="danger">Tolak</button>
+      </div>
+    </article>`).join("");
+}
+
 async function refresh() {
   if (!token) return;
   try {
@@ -115,6 +162,10 @@ async function refresh() {
     ks.textContent = status.kill_switch ? "Kill switch AKTIF" : "Kill switch";
     const threads = await api("GET", "/api/threads");
     renderThreads(threads.threads);
+    const tasks = await api("GET", "/api/tasks");
+    renderTasks(tasks.tasks);
+    const approvals = await api("GET", "/api/approvals");
+    renderApprovals(approvals.approvals);
     const audit = await api("GET", "/api/audit?n=40");
     renderAudit(audit.audit);
     if (selectedThread) await openThread(selectedThread);
@@ -157,6 +208,15 @@ $("agents").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-verb]");
   if (!btn) return;
   await api("POST", "/api/agents/" + btn.dataset.agent + "/" + btn.dataset.verb, {});
+  refresh();
+});
+$("approvals").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-decide]");
+  if (!btn) return;
+  const verb = btn.dataset.decide === "approved" ? "Setujui" : "Tolak";
+  if (!confirm(verb + " approval #" + btn.dataset.approval + "?")) return;
+  await api("POST", "/api/approvals/" + btn.dataset.approval + "/decide",
+            { decision: btn.dataset.decide });
   refresh();
 });
 $("threads").addEventListener("click", (e) => {
