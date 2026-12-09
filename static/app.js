@@ -171,6 +171,19 @@ function renderExec(status, auditRows) {
     : '<p class="muted">Belum ada perintah dijalankan.</p>';
 }
 
+function renderGoals(goals) {
+  $("goals-panel").hidden = false;
+  const active = goals.filter((g) => g.status === "aktif");
+  $("goals-summary").textContent = active.length + " goal aktif";
+  $("goals").innerHTML = goals.length ? goals.map((g) => `
+    <article class="goal ${g.status !== "aktif" ? "goal-done" : ""}">
+      <div class="goal-head"><strong>${esc(g.title)}</strong>
+      <span class="muted">${esc(g.status)} · dari ${esc(g.created_by)}</span></div>
+      ${g.detail ? `<p class="goal-detail">${esc(g.detail)}</p>` : ""}
+    </article>`).join("")
+    : '<p class="muted">Belum ada goal. Bos atau manajer bisa menambah lewat API.</p>';
+}
+
 async function refresh() {
   if (!token) return;
   try {
@@ -187,6 +200,8 @@ async function refresh() {
     renderTasks(tasks.tasks);
     const approvals = await api("GET", "/api/approvals");
     renderApprovals(approvals.approvals);
+    const goals = await api("GET", "/api/goals");
+    renderGoals(goals.goals);
     const audit = await api("GET", "/api/audit?n=40");
     renderAudit(audit.audit);
     renderExec(status, audit.audit);
