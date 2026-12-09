@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noir Company</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <form id="login-form" class="login-card">
+    <h1>Noir Company</h1>
+    <p>Masukkan token Bos untuk masuk dashboard.</p>
+    <label for="token">Token Bos</label>
+    <input id="token" type="password" autocomplete="current-password" required>
+    <button type="submit">Masuk</button>
+    <p id="login-error" class="error" role="alert"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <div class="brand">
+      <span class="brand-mark">NC</span>
+      <div>
+        <h1>Noir Company</h1>
+        <p id="clock" class="muted">-</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="queue-info" class="muted"></span>
+      <button id="kill-switch" class="danger" type="button">Kill switch</button>
+      <button id="logout" type="button">Keluar</button>
+    </div>
+  </header>
+
+  <main>
+    <section aria-labelledby="agents-title">
+      <div class="section-head">
+        <h2 id="agents-title">Kepala divisi</h2>
+        <span id="agents-summary" class="muted"></span>
+      </div>
+      <div id="agents" class="agents"></div>
+    </section>
+
+    <div class="columns">
+      <section aria-labelledby="threads-title">
+        <div class="section-head">
+          <h2 id="threads-title">Thread</h2>
+          <button id="new-brief-toggle" type="button">Brief baru</button>
+        </div>
+        <form id="brief-form" class="brief-form" hidden>
+          <label>Divisi tujuan
+            <select id="brief-to" required></select>
+          </label>
+          <label>Judul
+            <input id="brief-title" required maxlength="120">
+          </label>
+          <label>Isi brief
+            <textarea id="brief-body" rows="4" required></textarea>
+          </label>
+          <button type="submit">Kirim brief</button>
+        </form>
+        <ul id="threads" class="threads"></ul>
+        <div id="thread-view" class="thread-view" hidden>
+          <h3 id="thread-title"></h3>
+          <div id="thread-messages" class="messages"></div>
+          <form id="reply-form" class="reply-form">
+            <label class="sr-only" for="reply-body">Balasan Bos</label>
+            <textarea id="reply-body" rows="2" placeholder="Nimbrung sebagai Bos..." required></textarea>
+            <button type="submit">Kirim</button>
+          </form>
+        </div>
+      </section>
+
+      <section aria-labelledby="audit-title">
+        <div class="section-head">
+          <h2 id="audit-title">Audit terakhir</h2>
+        </div>
+        <ul id="audit" class="audit"></ul>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

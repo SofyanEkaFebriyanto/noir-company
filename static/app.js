@@ -1,0 +1,194 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem("nc_token") || "";
+let selectedThread = null;
+let agentsCache = [];
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + token,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) { showLogin("Token tidak valid."); throw new Error("401"); }
+  if (!res.ok) throw new Error(method + " " + path + " -> " + res.status);
+  return res.json();
+}
+
+function showLogin(msg) {
+  $("app").hidden = true;
+  $("login").hidden = false;
+  if (msg) $("login-error").textContent = msg;
+}
+function showApp() {
+  $("login").hidden = true;
+  $("app").hidden = false;
+}
+
+const STATUS_LABEL = {
+  awake: "Bangun, lagi kerja",
+  sleeping: "Tidur",
+  budget_out: "Budget habis hari ini",
+  killed: "Dimatikan Bos",
+};
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function renderAgents(agents) {
+  agentsCache = agents;
+  const awake = agents.filter((a) => a.status === "awake").length;
+  $("agents-summary").textContent =
+    agents.length + " kepala divisi, " + awake + " lagi bangun";
+  $("agents").innerHTML = agents.map((a) => {
+    const cap = a.budget_cap || 1;
+    const left = a.budget.llm_calls;
+    const pct = Math.max(0, Math.min(100, Math.round(left / cap * 100)));
+    const killBtn = a.status === "killed"
+      ? `<button data-verb="revive" data-agent="${a.id}">Hidupkan</button>`
+      : `<button data-verb="kill" data-agent="${a.id}">Matikan</button>`;
+    return `<article class="agent ${a.active_v1 ? "active" : ""}">
+      <div class="name">${esc(a.name)}</div>
+      <div class="division">${esc(a.division.replace(/-/g, " "))}${a.active_v1 ? " · aktif v1" : ""}</div>
+      <div class="status ${a.status}">${STATUS_LABEL[a.status] || a.status}</div>
+      <div class="budget-bar"><div class="budget-fill" style="width:${pct}%"></div></div>
+      <div class="budget-text">Sisa ${left} dari ${cap} panggilan LLM hari ini</div>
+      <div class="actions">
+        <button data-verb="wake" data-agent="${a.id}">Bangunkan</button>
+        ${killBtn}
+      </div>
+    </article>`;
+  }).join("");
+  const select = $("brief-to");
+  const current = select.value;
+  select.innerHTML = agents.map((a) =>
+    `<option value="${a.id}">${esc(a.name)} (${esc(a.division)})</option>`).join("");
+  if (current) select.value = current;
+}
+
+function renderThreads(threads) {
+  $("threads").innerHTML = threads.map((t) => `
+    <li data-thread="${t.id}" class="${t.id === selectedThread ? "selected" : ""}" tabindex="0">
+      <div class="t-title">${esc(t.title || "(tanpa judul)")}</div>
+      <div class="t-meta">#${t.id} · ${esc(t.participants.join(", "))} · ${t.message_count} pesan · ${t.status === "open" ? "terbuka" : "tertutup"}</div>
+      <div class="t-last">${esc(t.last_sender || "")}: ${esc(t.last_body || "")}</div>
+    </li>`).join("") || '<li class="t-meta">Belum ada thread. Kirim brief pertama ke kepala divisi.</li>';
+}
+
+async function openThread(id) {
+  selectedThread = id;
+  const data = await api("GET", "/api/threads/" + id);
+  $("thread-view").hidden = false;
+  $("thread-title").textContent = "Thread #" + id + " · " + data.participants.join(", ");
+  $("thread-messages").innerHTML = data.messages.map((m) => `
+    <div class="msg ${m.sender === "bos" ? "from-bos" : ""}">
+      <div class="m-head">${esc(m.sender)} ke ${esc(m.recipient)} · ${esc(m.kind)} · ${esc((m.created_at || "").slice(0, 16).replace("T", " "))} UTC</div>
+      <div class="m-body">${esc(m.body)}</div>
+    </div>`).join("") || '<p class="muted">Belum ada pesan.</p>';
+  const box = $("thread-messages");
+  box.scrollTop = box.scrollHeight;
+  document.querySelectorAll("#threads li").forEach((li) =>
+    li.classList.toggle("selected", Number(li.dataset.thread) === id));
+}
+
+function renderAudit(rows) {
+  $("audit").innerHTML = rows.map((r) => `
+    <li><span class="a-time">${esc((r.ts || "").slice(11, 19))}</span>
+    <span class="a-actor">${esc(r.actor)}</span> ${esc(r.action)}
+    <span class="muted">${esc(JSON.stringify(r.detail).slice(0, 110))}</span></li>
+  `).join("") || '<li class="muted">Belum ada aktivitas.</li>';
+}
+
+async function refresh() {
+  if (!token) return;
+  try {
+    const status = await api("GET", "/api/status");
+    renderAgents(status.agents);
+    $("queue-info").textContent = "Antrian LLM: " + status.queue_pending;
+    const ks = $("kill-switch");
+    ks.classList.toggle("on", status.kill_switch);
+    ks.textContent = status.kill_switch ? "Kill switch AKTIF" : "Kill switch";
+    const threads = await api("GET", "/api/threads");
+    renderThreads(threads.threads);
+    const audit = await api("GET", "/api/audit?n=40");
+    renderAudit(audit.audit);
+    if (selectedThread) await openThread(selectedThread);
+  } catch (e) { /* 401 sudah ditangani api() */ }
+}
+
+function tickClock() {
+  const now = new Date().toLocaleString("id-ID", {
+    timeZone: "Asia/Jakarta", weekday: "long", day: "numeric",
+    month: "long", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+  $("clock").textContent = now + " WIB";
+}
+
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  token = $("token").value.trim();
+  try {
+    await api("GET", "/api/status");
+    localStorage.setItem("nc_token", token);
+    showApp();
+    refresh();
+  } catch (_) { /* pesan error sudah tampil */ }
+});
+$("logout").addEventListener("click", () => {
+  token = "";
+  localStorage.removeItem("nc_token");
+  showLogin("");
+});
+$("kill-switch").addEventListener("click", async () => {
+  const on = !$("kill-switch").classList.contains("on");
+  const msg = on
+    ? "Nyalakan kill switch? Semua agent berhenti bangun."
+    : "Matikan kill switch? Agent boleh bangun lagi.";
+  if (!confirm(msg)) return;
+  await api("POST", "/api/kill-switch", { on });
+  refresh();
+});
+$("agents").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-verb]");
+  if (!btn) return;
+  await api("POST", "/api/agents/" + btn.dataset.agent + "/" + btn.dataset.verb, {});
+  refresh();
+});
+$("threads").addEventListener("click", (e) => {
+  const li = e.target.closest("li[data-thread]");
+  if (li) openThread(Number(li.dataset.thread));
+});
+$("new-brief-toggle").addEventListener("click", () => {
+  $("brief-form").hidden = !$("brief-form").hidden;
+});
+$("brief-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = await api("POST", "/api/threads", {
+    to: $("brief-to").value,
+    title: $("brief-title").value,
+    body: $("brief-body").value,
+  });
+  $("brief-form").hidden = true;
+  $("brief-title").value = "";
+  $("brief-body").value = "";
+  await refresh();
+  openThread(data.thread_id);
+});
+$("reply-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!selectedThread) return;
+  await api("POST", "/api/threads/" + selectedThread + "/message",
+            { body: $("reply-body").value });
+  $("reply-body").value = "";
+  refresh();
+});
+
+tickClock();
+setInterval(tickClock, 1000);
+if (token) { showApp(); refresh(); } else { showLogin(""); }
+setInterval(refresh, 15000);
