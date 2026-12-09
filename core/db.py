@@ -41,6 +41,13 @@ CREATE TABLE IF NOT EXISTS tasks(
 CREATE INDEX IF NOT EXISTS idx_tasks_owner_status
   ON tasks(owner, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);
+CREATE TABLE IF NOT EXISTS approvals(
+  id INTEGER PRIMARY KEY, kind TEXT, title TEXT, detail TEXT,
+  recommendation TEXT, agent TEXT, task_id INTEGER,
+  status TEXT DEFAULT 'pending', created_at TEXT, expires_at TEXT,
+  decided_by TEXT, decided_at TEXT, decision_note TEXT);
+CREATE INDEX IF NOT EXISTS idx_approvals_status
+  ON approvals(status, id);
 """
 
 DEFAULT_CONFIG = {

@@ -6,8 +6,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from core import actions as actions_mod
-from core import (audit, budget, bus, context, llm, profiles,
-                  tasks, tools)
+from core import (approvals, audit, budget, bus, context, llm,
+                  profiles, tasks, tools)
 
 WIB = timezone(timedelta(hours=7), "WIB")
 MAX_MEMORY_FILE = 64 * 1024
@@ -165,7 +165,63 @@ class Scheduler:
                 break
             self._tick_routine()
 
+    def notify_agent(self, division, body):
+        """Pesan system ke inbox divisi + bangunkan prioritas approval."""
+        key = f"system_thread:{division}"
+        row = self.conn.execute(
+            "SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        if row:
+            thread_id = int(row["value"])
+        else:
+            thread_id = bus.create_thread(
+                self.conn, "system", f"Notifikasi sistem {division}",
+                [division])
+            self.conn.execute(
+                "INSERT INTO kv(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, str(thread_id)))
+            self.conn.commit()
+        try:
+            bus.send_message(self.conn, thread_id, "system", division,
+                             "system", body,
+                             max_turns=10 ** 9)
+        except bus.ThreadClosed:
+            pass
+        self.wake(division, "approval", priority=llm.PRIO_APPROVAL)
+
+    def on_approval_decided(self, approval):
+        """Efek keputusan/kedaluwarsa: task terkait + bangunkan peminta."""
+        status = approval["status"]
+        if approval.get("task_id"):
+            task = tasks.get(self.conn, approval["task_id"])
+            if task and task["status"] == "menunggu_approval":
+                try:
+                    if status == "approved":
+                        tasks.update(self.conn, task["id"], "bos",
+                                     status="jalan")
+                    else:
+                        tasks.update(
+                            self.conn, task["id"], "bos", status="gagal",
+                            result=f"approval {status}: "
+                                   f"{approval.get('decision_note') or ''}")
+                except tasks.TaskRejected:
+                    pass
+        label = {"approved": "DISETUJUI Bos",
+                 "rejected": "DITOLAK Bos",
+                 "expired": "KEDALUWARSA tanpa keputusan"}.get(
+                     status, status)
+        self.notify_agent(
+            approval["agent"],
+            f"Approval #{approval['id']} [{approval['kind']}] "
+            f"{approval['title']}: {label}."
+            + (f" Catatan Bos: {approval['decision_note']}"
+               if approval.get("decision_note") else ""))
+
     def _tick_routine(self):
+        for approval in approvals.expire_due(self.conn):
+            audit.log(self.conn, "system", "approval_expired",
+                      {"approval": approval["id"]})
+            self.on_approval_decided(approval)
         now = datetime.now(timezone.utc)
         quiet = is_quiet(now, self.cfg)
         for division in profiles.list_divisions(self.agents_dir):
@@ -239,7 +295,9 @@ class Scheduler:
             messages = context.build_messages(
                 profile, self.policy_text, inbox, left, step_results,
                 peers=peers,
-                active_tasks=tasks.active_for(self.conn, division))
+                active_tasks=tasks.active_for(self.conn, division),
+                pending_approvals=approvals.pending_for(
+                    self.conn, division))
             priority = (llm.PRIO_BOS if reason == "bos"
                         else llm.PRIO_TASK if inbox
                         else llm.PRIO_HEARTBEAT)
@@ -370,6 +428,31 @@ class Scheduler:
             audit.log(self.conn, division, "update_task",
                       {"task": task["id"], "status": task["status"]})
             return f"Task #{task['id']} sekarang {task['status']}."
+        if action.type == "request_approval":
+            task_id = action.params.get("task_id")
+            try:
+                approval_id = approvals.create(
+                    self.conn, action.params["kind"],
+                    action.params["title"], action.params["detail"],
+                    action.params.get("recommendation", ""), division,
+                    task_id=task_id,
+                    expiry_hours=self.cfg.get("approvals", {}).get(
+                        "expiry_hours", 24))
+            except approvals.ApprovalRejected as e:
+                return f"Gagal minta approval: {e}"
+            audit.log(self.conn, division, "request_approval",
+                      {"approval": approval_id,
+                       "kind": action.params["kind"],
+                       "title": str(action.params["title"])[:120]})
+            if task_id:
+                try:
+                    tasks.update(self.conn, task_id, division,
+                                 status="menunggu_approval")
+                except tasks.TaskRejected:
+                    pass
+            return (f"Approval #{approval_id} menunggu keputusan Bos. "
+                    f"Jangan jalankan langkah itu sebelum disetujui; "
+                    f"kerjakan hal lain atau tidur.")
         if action.type == "tool":
             name = action.params.get("name", "")
             args = action.params.get("args") or {}

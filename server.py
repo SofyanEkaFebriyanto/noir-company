@@ -7,8 +7,8 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from core import (audit, auth, budget, bus, db, heartbeat, llm,
-                  profiles, tasks)
+from core import (approvals, audit, auth, budget, bus, db, heartbeat,
+                  llm, profiles, tasks)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -214,6 +214,9 @@ def make_handler(app):
                 if task is None:
                     return self._send(404, {"error": "task tidak ada"})
                 return self._send(200, {"task": task})
+            if path == "/api/approvals":
+                return self._send(200, {
+                    "approvals": approvals.list_recent(app.conn)})
             if path == "/api/audit":
                 try:
                     n = int(parse_qs(parsed.query).get("n", ["50"])[0])
@@ -268,6 +271,25 @@ def make_handler(app):
                     priority=llm.PRIO_BOS if scope == "bos"
                     else llm.PRIO_TASK)
                 return self._send(201, {"task_id": task_id})
+            m = re.fullmatch(r"/api/approvals/(\d+)/decide", path)
+            if m:
+                scope = self._guard({"bos"})
+                if scope is None:
+                    return
+                try:
+                    approval = approvals.decide(
+                        app.conn, int(m.group(1)),
+                        body.get("decision", ""), "bos",
+                        note=body.get("note", ""))
+                except approvals.ApprovalClosed as e:
+                    return self._send(409, {"error": str(e)})
+                except approvals.ApprovalRejected as e:
+                    return self._send(400, {"error": str(e)})
+                audit.log(app.conn, "bos", "decide_approval",
+                          {"approval": approval["id"],
+                           "decision": approval["status"]})
+                app.scheduler.on_approval_decided(approval)
+                return self._send(200, {"approval": approval})
             m = re.fullmatch(r"/api/tasks/(\d+)/update", path)
             if m:
                 scope = self._guard({"bos"})
