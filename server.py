@@ -94,8 +94,17 @@ class App:
         }
 
 
+def _harden_process():
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+    except Exception:
+        pass
+
+
 def build_app(cfg):
     """Bangun app + HTTP server (belum serve). Untuk test dan main."""
+    _harden_process()
     app = App(cfg)
     app.start()
     httpd = ThreadingHTTPServer(
@@ -198,6 +207,8 @@ def make_handler(app):
             if path == "/api/status":
                 view = app.status_view()
                 view["scope"] = scope
+                if scope != "bos":
+                    view["exec_active"] = []
                 return self._send(200, view)
             if path == "/api/agents":
                 return self._send(200, {"agents": app.agents_view()})

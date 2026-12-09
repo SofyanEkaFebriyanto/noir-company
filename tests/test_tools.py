@@ -375,3 +375,21 @@ class TestProjectRoots(unittest.TestCase):
                             {"path": os.path.join(self.project,
                                                   "rahasia.env")})
         self.assertTrue(out.startswith("Gagal:"), out)
+
+
+class TestRunCommandBareScriptName(unittest.TestCase):
+    def test_bare_filename_in_own_folder_runs(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "work", "engineering"))
+            open(os.path.join(root, "work", "engineering", "fib.py"),
+                 "w").write("print('fib ok')\n")
+            from core import db
+            conn = db.connect(os.path.join(root, "t.db"))
+            db.init_schema(conn)
+            cfg = make_cfg(root)
+            cfg["exec"] = {"enabled": True, "timeout_s": 10,
+                           "allowlist": ["python3"]}
+            out = tools.run_tool(
+                cfg, "engineering", "run_command",
+                {"argv": ["python3", "fib.py"]}, conn=conn)
+            self.assertIn("fib ok", out)

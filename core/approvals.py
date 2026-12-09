@@ -36,12 +36,15 @@ def create(conn, kind, title, detail, recommendation, agent,
     created = _now(now)
     fingerprint = None
     if command:
+        # argv persis tampil di kartu approval Bos dan tidak boleh
+        # terpotong padding detail: detail agent dipotong duluan.
+        if not command.get("cwd"):
+            command = dict(command, cwd=f"work/{agent}")
         fingerprint = command_fingerprint(
-            command.get("argv") or [], command.get("cwd") or "")
-        # argv persis tampil di kartu approval Bos
-        detail = (str(detail or "") + "\nPerintah: "
+            command.get("argv") or [], command.get("cwd"))
+        detail = (str(detail or "")[:3000] + "\nPerintah: "
                   + json.dumps(command.get("argv") or [])
-                  + " (cwd " + str(command.get("cwd") or "") + ")")
+                  + " (cwd " + str(command.get("cwd")) + ")")
     cur = conn.execute(
         "INSERT INTO approvals(kind, title, detail, recommendation, "
         "agent, task_id, status, created_at, expires_at, "

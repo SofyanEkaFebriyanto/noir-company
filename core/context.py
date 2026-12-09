@@ -14,7 +14,7 @@ Jawab HANYA dengan satu blok JSON aksi, tanpa teks lain:
   {"action":"update_task","task_id":<id>,"status":"<status>","result":"<hasil bila selesai>"}
 - Pakai tool (tier baca: read_file, list_dir, search_text, fetch_url; tier tulis: write_file, append_file di folder divisimu; tier eksekusi: run_command):
   {"action":"tool","name":"<nama tool>","args":{...}}
-  run_command args: {"argv":["python3","work/<divisimu>/script.py"]} tanpa shell, cwd folder divisimu, timeout 60 detik. Perintah di luar allowlist Bos ditolak; bila memang perlu, minta request_approval dengan field "command":{"argv":[...],"cwd":"work/<divisimu>"} lalu jalankan ulang dengan "approval_id" setelah disetujui.
+  run_command args: {"argv":["python3","work/<divisimu>/script.py"]} tanpa shell, cwd folder divisimu, timeout 60 detik. Perintah di luar allowlist Bos ditolak; bila memang perlu, minta request_approval dengan field "command":{"argv":[...],"cwd":"work/<divisimu>"} lalu jalankan ulang dengan "approval_id" setelah disetujui. Argv approval ditafsirkan relatif cwd persis seperti tertulis.
 - Minta persetujuan Bos untuk langkah yang menyentuh uang, kirim keluar, hapus data, atau data pelanggan:
   {"action":"request_approval","kind":"uang|kirim_keluar|hapus|data_pelanggan","title":"<judul>","detail":"<rencana persisnya>","recommendation":"<rekomendasimu>","task_id":<id atau null>}
 - Catat ke memory pribadimu:

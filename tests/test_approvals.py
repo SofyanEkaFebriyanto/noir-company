@@ -106,7 +106,7 @@ class TestCommandApprovalOnce(unittest.TestCase):
 
     def _approved_rm(self):
         from core import approvals as appr
-        argv = ["rm", "work/engineering/sampah.txt"]
+        argv = ["rm", "sampah.txt"]
         aid = appr.create(
             self.conn, "hapus", "Hapus sampah.txt", "file uji",
             "aman", "engineering",
@@ -145,7 +145,7 @@ class TestCommandApprovalOnce(unittest.TestCase):
 
     def test_pending_approval_rejected(self):
         from core import approvals as appr, tools
-        argv = ["rm", "work/engineering/sampah.txt"]
+        argv = ["rm", "sampah.txt"]
         aid = appr.create(
             self.conn, "hapus", "Hapus", "x", "y", "engineering",
             command={"argv": argv, "cwd": "work/engineering"})

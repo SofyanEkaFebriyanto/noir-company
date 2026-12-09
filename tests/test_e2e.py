@@ -266,7 +266,7 @@ class TestE2EExec(E2EBase):
             '{"action":"request_approval","kind":"hapus",'
             '"title":"Hapus sampah.txt","detail":"file uji",'
             '"recommendation":"aman",'
-            '"command":{"argv":["rm","work/research/sampah.txt"],'
+            '"command":{"argv":["rm","sampah.txt"],'
             '"cwd":"work/research"}}',
             '{"action":"sleep","reason":"menunggu Bos"}',
         ]}, cfg_extra=extra)
@@ -283,12 +283,10 @@ class TestE2EExec(E2EBase):
         replies = self.cfg["lanes"]["research"]["mock_replies"]
         replies += [
             json.dumps({"action": "tool", "name": "run_command",
-                        "args": {"argv": ["rm",
-                                          "work/research/sampah.txt"],
+                        "args": {"argv": ["rm", "sampah.txt"],
                                  "approval_id": approval["id"]}}),
             json.dumps({"action": "tool", "name": "run_command",
-                        "args": {"argv": ["rm",
-                                          "work/research/sampah.txt"],
+                        "args": {"argv": ["rm", "sampah.txt"],
                                  "approval_id": approval["id"]}}),
             '{"action":"sleep","reason":"beres"}',
         ]

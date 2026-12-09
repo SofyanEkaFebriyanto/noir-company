@@ -232,7 +232,11 @@ def _fetch_url(cfg, division, args):
 _GIT_OK = {"status", "diff", "log", "show"}
 _FILE_CMDS = {"ls", "cat", "head", "tail", "wc", "grep", "find"}
 _WRITE_FLAGS = {"-o", "--output", "-i", "-delete", "-exec",
-                "-execdir", "--in-place"}
+                "-execdir", "--in-place", "-fprintf", "-fprint",
+                "-fls", "-ok", "-okdir", "-r", "-R",
+                "--recursive"}
+_GIT_FLAGS_OK = {"--oneline", "--stat", "--name-only", "--short",
+                 "-s", "--porcelain"}
 
 
 def _exec_cwd(cfg, division, cwd_arg):
@@ -249,20 +253,34 @@ def _exec_cwd(cfg, division, cwd_arg):
     return None
 
 
-def _script_path_ok(cfg, division, path):
+def _script_resolve(cfg, division, path, cwd=None):
+    """Path absolut script yang ada dan sah, atau None.
+
+    Kandidat relatif root perusahaan dan relatif cwd; yang dipakai
+    persis kandidat yang lolos, bukan tafsir lain saat eksekusi.
+    """
     root = _root(cfg)
-    candidate = os.path.realpath(os.path.join(root, str(path)))
+    raw = str(path)
+    candidates = []
+    if os.path.isabs(raw):
+        candidates.append(os.path.realpath(raw))
+    else:
+        candidates.append(os.path.realpath(os.path.join(root, raw)))
+        if cwd:
+            candidates.append(os.path.realpath(os.path.join(cwd, raw)))
     allowed = [os.path.realpath(os.path.join(root, "work", division)),
                os.path.realpath(os.path.join(root, "work", "shared"))]
     allowed += [os.path.realpath(p)
                 for p in cfg.get("project_roots") or []]
-    if _denied(cfg, candidate):
-        return False
-    return any(candidate.startswith(base + os.sep)
-               for base in allowed)
+    for candidate in candidates:
+        if os.path.isfile(candidate) and not _denied(cfg, candidate) \
+                and any(candidate.startswith(base + os.sep)
+                        for base in allowed):
+            return candidate
+    return None
 
 
-def _validate_argv(cfg, division, argv):
+def _validate_argv(cfg, division, argv, cwd=None):
     """None bila sah, string alasan penolakan bila tidak."""
     if not argv or not all(isinstance(a, str) for a in argv):
         return "argv harus daftar string tidak kosong."
@@ -285,49 +303,98 @@ def _validate_argv(cfg, division, argv):
             return None
         if args[0].startswith("-"):
             return f"flag {args[0]} tidak diizinkan untuk {program}."
-        if not _script_path_ok(cfg, division, args[0]):
-            return ("script harus berada di folder divisimu sendiri, "
-                    "work/shared/, atau folder proyek terdaftar.")
+        resolved = _script_resolve(cfg, division, args[0], cwd=cwd)
+        if resolved is None:
+            return ("script harus ada dan berada di folder divisimu "
+                    "sendiri, work/shared/, atau folder proyek "
+                    "terdaftar.")
+        argv[1] = resolved
         return None
     if program == "git":
         if not args or args[0] not in _GIT_OK:
             return ("git hanya boleh subcommand baca: "
                     + ", ".join(sorted(_GIT_OK)) + ".")
-        return None
-    if program in _FILE_CMDS:
-        for arg in args:
-            if arg in _WRITE_FLAGS or any(
-                    arg.startswith(f + "=") for f in _WRITE_FLAGS):
-                return f"flag {arg} bisa menulis, ditolak."
-            if arg.startswith("-"):
-                continue
-            if "/" in arg or arg in (".", ".."):
-                if _resolve(cfg, arg, _read_roots(cfg)) is None:
+        for arg in args[1:]:
+            if arg.startswith("-") and arg not in _GIT_FLAGS_OK and \
+                    not (arg.startswith("-n") and arg[2:].isdigit()):
+                return f"flag git {arg} tidak diizinkan."
+            if not arg.startswith("-"):
+                resolved = _arg_path(cfg, arg, cwd)
+                if resolved is None:
                     return (f"path {arg!r} di luar root baca atau "
                             f"terlarang.")
+        return None
+    if program in _FILE_CMDS:
+        pattern_seen = program != "grep"
+        for i, arg in enumerate(args):
+            if arg in _WRITE_FLAGS or any(
+                    arg.startswith(f + "=") for f in _WRITE_FLAGS) or \
+                    arg.startswith("--output"):
+                return f"flag {arg} bisa menulis atau rekursif " \
+                       f"tanpa saringan, ditolak."
+            if arg.startswith("-") and arg != "-":
+                continue
+            if not pattern_seen:
+                pattern_seen = True
+                continue  # pola grep, bukan path
+            resolved = _arg_path(cfg, arg, cwd)
+            if resolved is None:
+                return (f"path {arg!r} di luar root baca atau "
+                        f"terlarang.")
+            argv[i + 1] = resolved
         return None
     return f"perintah {program!r} belum punya aturan validasi."
 
 
-def _absolutize_argv(cfg, argv):
-    """Path relatif root perusahaan jadi absolut sebelum eksekusi,
-    karena cwd proses adalah folder divisi."""
+def _arg_path(cfg, arg, cwd):
+    """Path absolut argumen file yang sah, atau None.
+
+    Ditafsirkan relatif root perusahaan lalu relatif cwd; kandidat
+    yang lolos daftar tolak + read roots yang dipakai persis.
+    Argumen yang tidak ada sebagai file tetap harus lolos pagar
+    leksikal salah satu tafsir.
+    """
     root = _root(cfg)
-    out = []
-    for i, arg in enumerate(argv):
-        if i > 0 and "/" in arg and not arg.startswith("-") and \
-                not os.path.isabs(arg):
-            out.append(os.path.join(root, arg))
-        else:
-            out.append(arg)
-    return out
+    raw = str(arg)
+    if os.path.isabs(raw):
+        candidates = [os.path.realpath(raw)]
+    else:
+        candidates = [os.path.realpath(os.path.join(root, raw))]
+        if cwd:
+            candidates.append(os.path.realpath(os.path.join(cwd, raw)))
+    roots = []
+    for rel in _read_roots(cfg):
+        roots.append(os.path.realpath(
+            rel if os.path.isabs(rel) else os.path.join(root, rel)))
+    for candidate in candidates:
+        if not _denied(cfg, candidate) and any(
+                candidate == base or
+                candidate.startswith(base + os.sep) for base in roots):
+            return candidate
+    return None
+
+
+def _cwd_fingerprint_value(cfg, cwd):
+    root = _root(cfg)
+    if cwd == root or cwd.startswith(root + os.sep):
+        return os.path.relpath(cwd, root)
+    return cwd  # folder proyek: bentuk absolut yang agent ajukan
 
 
 def _run_command(cfg, division, args, conn=None):
     exec_cfg = cfg.get("exec") or {}
     if not exec_cfg.get("enabled"):
         return "Gagal: eksekusi dimatikan Bos."
-    argv = args.get("argv") or []
+    if conn is not None:
+        row = conn.execute(
+            "SELECT status FROM agents WHERE division=?",
+            (division,)).fetchone()
+        kill = conn.execute(
+            "SELECT value FROM kv WHERE key='kill_switch'").fetchone()
+        if (row and row["status"] == "killed") or \
+                (kill and kill["value"] == "on"):
+            return "Gagal: kill switch aktif, eksekusi dibatalkan."
+    argv = list(args.get("argv") or [])
     cwd = _exec_cwd(cfg, division, args.get("cwd"))
     if cwd is None:
         return ("Gagal: cwd harus di folder divisimu, work/shared/, "
@@ -335,21 +402,36 @@ def _run_command(cfg, division, args, conn=None):
     os.makedirs(cwd, exist_ok=True)
     approval_id = args.get("approval_id")
     if approval_id is not None:
+        # argv jalan persis seperti yang Bos lihat, relatif cwd;
+        # daftar tolak tetap berlaku sebelum approval dikonsumsi.
+        for arg in argv[1:]:
+            if isinstance(arg, str) and _denied(
+                    cfg, os.path.realpath(os.path.join(cwd, arg))):
+                return ("Gagal: argumen menunjuk file terlarang, "
+                        "approval tidak dikonsumsi.")
+        import shutil
+        if not argv or shutil.which(
+                str(argv[0]),
+                path="/usr/local/bin:/usr/bin:/bin") is None:
+            return ("Gagal: binary perintah tidak ditemukan, "
+                    "approval tidak dikonsumsi.")
         from core import approvals
         fingerprint = approvals.command_fingerprint(
-            argv, os.path.relpath(cwd, _root(cfg)))
+            argv, _cwd_fingerprint_value(cfg, cwd))
         try:
             approvals.consume(conn, approval_id, division, fingerprint)
         except Exception as e:
             return f"Gagal: approval perintah {e}"
     else:
-        problem = _validate_argv(cfg, division, argv)
+        problem = _validate_argv(cfg, division, argv, cwd=cwd)
         if problem:
             return f"Gagal: {problem}"
-    argv = _absolutize_argv(cfg, argv)
-    result = executor.run(argv, cwd=cwd,
-                          timeout_s=exec_cfg.get("timeout_s", 60),
-                          division=division)
+    try:
+        result = executor.run(argv, cwd=cwd,
+                              timeout_s=exec_cfg.get("timeout_s", 60),
+                              division=division)
+    except (FileNotFoundError, PermissionError, OSError) as e:
+        return f"Gagal menjalankan perintah: {e}"
     label = "timeout, proses dibunuh" if result["timed_out"] else \
         f"exit {result['exit_code']}"
     body = (result["stdout"] + result["stderr"]).strip()
@@ -366,7 +448,7 @@ def _write_target(cfg, division, path):
         allowed = os.path.realpath(project)
         if candidate.startswith(allowed + os.sep) and \
                 not _denied(cfg, candidate):
-            return candidate
+            return candidate, allowed
     for rel in cfg["tools"]["write_roots"]:
         allowed = os.path.realpath(os.path.join(root, rel))
         if candidate.startswith(allowed + os.sep):
@@ -376,7 +458,7 @@ def _write_target(cfg, division, path):
                 return None
             if _denied(cfg, candidate):
                 return None
-            return candidate
+            return candidate, os.path.dirname(candidate)
     return None
 
 
@@ -411,11 +493,12 @@ def _acquire_lock(conn, folder, division):
 
 
 def _write(cfg, division, args, conn, append):
-    path = _write_target(cfg, division, args.get("path"))
-    if path is None:
+    target = _write_target(cfg, division, args.get("path"))
+    if target is None:
         return ("Gagal: path tulis harus di folder divisimu sendiri "
                 f"(work/{division}/) atau work/shared/, dan tidak "
                 "terlarang.")
+    path, lock_root = target
     content = str(args.get("content") or "")
     if len(content.encode()) > MAX_WRITE:
         return "Gagal: content melebihi 64 KB."
@@ -423,7 +506,7 @@ def _write(cfg, division, args, conn, append):
             os.path.getsize(path) + len(content.encode()) > 1024 * 1024:
         return "Gagal: file sudah mencapai batas 1 MB."
     folder = os.path.dirname(path)
-    if not _acquire_lock(conn, folder, division):
+    if not _acquire_lock(conn, lock_root, division):
         return ("Gagal: folder sedang dikunci agent lain, "
                 "coba lagi nanti.")
     os.makedirs(folder, exist_ok=True)
