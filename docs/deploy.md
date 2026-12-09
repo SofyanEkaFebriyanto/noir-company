@@ -11,9 +11,19 @@ kapan saja.
   (unit di `~/.config/systemd/user/noir-company.service`,
   `Restart=on-failure`, enable saat boot user).
 - Config produksi: `config.local.json` di folder kode (gitignored):
-  lane `http://localhost:20128/v1` (9Router STB), model
+  lane global `http://localhost:20128/v1` (9Router STB), model
   `agnes/agnes-3.0-flash`, `api_key_env: NC_LANE_KEY`, hash token
   Bos/manajer.
+- Lane per divisi (Fase 1): tambah kunci `lanes` di
+  `config.local.json`, satu entri per divisi
+  `{"url": "...", "model": "...", "api_key_env": "NC_LANE_<DIVISI>"}`.
+  Kunci API tiap lane masuk `~/.config/noir-company/env` di STB
+  sebagai env var itu, lalu restart service. Divisi tanpa entri
+  memakai lane global. Antrian terpisah per lane, jadi provider
+  berbeda jalan paralel.
+- Folder kerja agent: `work/<divisi>/` dan `work/shared/` di folder
+  kode STB. Isi folder ini data hidup, jangan ditimpa tar deploy
+  (kecualikan `noir-company/work`).
 - Kunci lane: `~/.config/noir-company/env` di STB (chmod 600),
   dibaca systemd sebagai EnvironmentFile. Nilai kunci tidak pernah
   masuk repo, chat, atau log.

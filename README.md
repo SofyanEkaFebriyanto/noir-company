@@ -7,8 +7,10 @@ task digital Sofyan. Bukan SaaS, bukan dijual.
 - Desain: `docs/superpowers/specs/2026-12-09-noir-company-design.md`
 - Plan Fase 0: `docs/superpowers/plans/2026-12-09-noir-company-fase-0-fondasi.md`
 
-Status: Fase 0 hidup di https://company.noirstudio.web.id sejak
-2026-12-09 (server di STB, lihat `docs/deploy.md`).
+Status: Fase 1 hidup di https://company.noirstudio.web.id sejak
+2026-12-09 (server di STB, lihat `docs/deploy.md`): lane LLM per
+divisi, task board + delegasi, tool baca/tulis berpagar, approval
+queue 4 kind, digest pagi 07:05 WIB.
 
 Jalan lokal: `python3 server.py` (config di `config.json`, rahasia
 produksi di `config.local.json` yang tidak di-commit). Test:
