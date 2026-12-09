@@ -55,11 +55,20 @@ def call_lane(lane_cfg, messages, timeout=120):
         headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read())
+            raw = resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         raise LaneError(f"lane HTTP {e.code}", status=e.code) from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise LaneError(f"lane tidak terjangkau: {e}") from e
+    return _parse_lane_body(raw, url)
+
+
+def _parse_lane_body(raw, url):
+    # 9Router menempelkan "data: [DONE]" setelah JSON; ambil objek pertama.
+    try:
+        data, _ = json.JSONDecoder().raw_decode(raw.strip())
+    except json.JSONDecodeError as e:
+        raise LaneError(f"respons lane bukan JSON: {raw[:200]}") from e
     try:
         content = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as e:

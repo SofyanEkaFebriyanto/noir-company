@@ -41,3 +41,13 @@ class TestLLM(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLaneBodyParsing(unittest.TestCase):
+    def test_trailing_sse_done_ignored(self):
+        body = ('{"choices":[{"message":{"content":"halo"}}],'
+                '"usage":{"prompt_tokens":3,"completion_tokens":1}}'
+                'data: [DONE]\n\n')
+        result = llm._parse_lane_body(body, "http://lane")
+        self.assertEqual(result.content, "halo")
+        self.assertEqual(result.tokens_in, 3)
