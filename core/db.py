@@ -32,6 +32,15 @@ CREATE INDEX IF NOT EXISTS idx_messages_recipient
   ON messages(recipient, read_at);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS idx_audit_id ON audit(id DESC);
+CREATE TABLE IF NOT EXISTS tasks(
+  id INTEGER PRIMARY KEY, title TEXT, description TEXT,
+  owner TEXT, created_by TEXT, status TEXT DEFAULT 'baru',
+  priority TEXT DEFAULT 'normal', parent_id INTEGER,
+  depth INTEGER DEFAULT 0, result TEXT,
+  created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_tasks_owner_status
+  ON tasks(owner, status);
+CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);
 """
 
 DEFAULT_CONFIG = {
@@ -64,6 +73,12 @@ DEFAULT_CONFIG = {
         "manager_token_hash": "",
         "rate_limit_per_minute": 120,
     },
+    "lanes": {},
+    "tasks": {"max_depth": 3, "max_children": 5, "max_open_per_owner": 10},
+    "tools": {"read_roots": ["work", "agents"],
+              "write_roots": ["work"], "fetch_enabled": True},
+    "approvals": {"expiry_hours": 24},
+    "digest": {"hour_wib": 7, "minute_wib": 5},
     "deny_paths": [
         "*credentials*", "*.env*", "*secret*", "*token*",
         "~/.ssh/", "config.local.json",
