@@ -141,3 +141,34 @@ class TestE2E(E2EBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTasksApi(E2EBase):
+    def test_task_lifecycle_and_scopes(self):
+        self.start(['{"action":"sleep"}'] * 10)
+        code, out = self.call("POST", "/api/tasks", token="mgr-secret",
+                              body={"title": "Cek tren",
+                                    "description": "3 tren",
+                                    "owner": "research"})
+        self.assertEqual(code, 201)
+        task_id = out["task_id"]
+        code, _ = self.call("POST", "/api/tasks", token="salah",
+                            body={"title": "x", "owner": "research"})
+        self.assertEqual(code, 401)
+        code, _ = self.call("POST", "/api/tasks", token="mgr-secret",
+                            body={"title": "x", "owner": "ngawur"})
+        self.assertEqual(code, 400)
+        code, out = self.call("GET", "/api/tasks?owner=research",
+                              token="mgr-secret")
+        self.assertEqual(code, 200)
+        self.assertEqual(out["tasks"][0]["id"], task_id)
+        code, _ = self.call("POST", f"/api/tasks/{task_id}/update",
+                            token="mgr-secret",
+                            body={"status": "gagal", "result": "x"})
+        self.assertEqual(code, 403)
+        code, out = self.call("POST", f"/api/tasks/{task_id}/update",
+                              token="bos-secret",
+                              body={"status": "gagal",
+                                    "result": "dibatalkan"})
+        self.assertEqual(code, 200)
+        self.assertEqual(out["task"]["status"], "gagal")

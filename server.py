@@ -7,7 +7,8 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from core import audit, auth, budget, bus, db, heartbeat, llm, profiles
+from core import (audit, auth, budget, bus, db, heartbeat, llm,
+                  profiles, tasks)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -202,6 +203,17 @@ def make_handler(app):
                     "participants": bus.thread_participants(
                         app.conn, thread_id),
                     "messages": bus.thread_messages(app.conn, thread_id)})
+            if path == "/api/tasks":
+                q = parse_qs(parsed.query)
+                return self._send(200, {"tasks": tasks.list_tasks(
+                    app.conn, status=q.get("status", [None])[0],
+                    owner=q.get("owner", [None])[0])})
+            m = re.fullmatch(r"/api/tasks/(\d+)", path)
+            if m:
+                task = tasks.get(app.conn, int(m.group(1)))
+                if task is None:
+                    return self._send(404, {"error": "task tidak ada"})
+                return self._send(200, {"task": task})
             if path == "/api/audit":
                 try:
                     n = int(parse_qs(parsed.query).get("n", ["50"])[0])
@@ -233,6 +245,44 @@ def make_handler(app):
                 if scope is None:
                     return
                 return self._post_message(path, scope, body)
+            if path == "/api/tasks":
+                scope = self._guard({"bos", "manajer"})
+                if scope is None:
+                    return
+                owner = body.get("owner")
+                if owner not in profiles.list_divisions(
+                        app.cfg["agents_dir"]):
+                    return self._send(400,
+                                      {"error": "divisi pemilik tidak ada"})
+                try:
+                    task_id = tasks.create(
+                        app.conn, body.get("title", ""),
+                        body.get("description", ""), owner, scope,
+                        cfg=app.cfg.get("tasks"))
+                except tasks.TaskRejected as e:
+                    return self._send(400, {"error": str(e)})
+                audit.log(app.conn, scope, "create_task",
+                          {"task": task_id, "owner": owner})
+                app.scheduler.wake(
+                    owner, "task baru",
+                    priority=llm.PRIO_BOS if scope == "bos"
+                    else llm.PRIO_TASK)
+                return self._send(201, {"task_id": task_id})
+            m = re.fullmatch(r"/api/tasks/(\d+)/update", path)
+            if m:
+                scope = self._guard({"bos"})
+                if scope is None:
+                    return
+                try:
+                    task = tasks.update(
+                        app.conn, int(m.group(1)), "bos",
+                        status=body.get("status"),
+                        result=body.get("result"))
+                except tasks.TaskRejected as e:
+                    return self._send(409, {"error": str(e)})
+                audit.log(app.conn, "bos", "update_task",
+                          {"task": task["id"], "status": task["status"]})
+                return self._send(200, {"task": task})
             scope = self._guard({"bos"})
             if scope is None:
                 return
