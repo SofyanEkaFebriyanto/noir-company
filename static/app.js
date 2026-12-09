@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem("nc_token") || "";
 let selectedThread = null;
 let agentsCache = [];
+let scope = "";
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -144,10 +145,10 @@ function renderApprovals(approvals) {
       </div>
       <p class="approval-detail">${esc(a.detail)}</p>
       ${a.recommendation ? `<p class="approval-reco">Rekomendasi ${esc(a.agent)}: ${esc(a.recommendation)}</p>` : ""}
-      <div class="approval-actions">
+      ${scope === "bos" ? `<div class="approval-actions">
         <button data-decide="approved" data-approval="${a.id}" class="approve">Setuju</button>
         <button data-decide="rejected" data-approval="${a.id}" class="danger">Tolak</button>
-      </div>
+      </div>` : '<p class="muted">Keputusan hanya bisa diambil Bos.</p>'}
     </article>`).join("");
 }
 
@@ -155,6 +156,7 @@ async function refresh() {
   if (!token) return;
   try {
     const status = await api("GET", "/api/status");
+    scope = status.scope || "";
     renderAgents(status.agents);
     $("queue-info").textContent = "Antrian LLM: " + status.queue_pending;
     const ks = $("kill-switch");

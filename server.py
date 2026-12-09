@@ -181,8 +181,11 @@ def make_handler(app):
                     "ok": True,
                     "agents": len(profiles.list_divisions(
                         app.cfg["agents_dir"])),
-                    "lane": ("mock" if app.cfg["lane"].get("url")
-                             == "mock://" else "live"),
+                    "lane": ("live" if any(
+                        lane.get("url") != "mock://"
+                        for lane in [app.cfg["lane"]] + list(
+                            (app.cfg.get("lanes") or {}).values()))
+                        else "mock"),
                     "queue_pending": app.queue.pending()})
             if path == "/" or path.startswith("/static/"):
                 return self._serve_static(path)
@@ -190,7 +193,9 @@ def make_handler(app):
             if scope is None:
                 return
             if path == "/api/status":
-                return self._send(200, app.status_view())
+                view = app.status_view()
+                view["scope"] = scope
+                return self._send(200, view)
             if path == "/api/agents":
                 return self._send(200, {"agents": app.agents_view()})
             if path == "/api/threads":

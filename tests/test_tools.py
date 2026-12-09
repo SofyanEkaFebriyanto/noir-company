@@ -79,19 +79,29 @@ class TestReadTools(unittest.TestCase):
     def test_fetch_public_ok(self):
         fake_dns = [(2, 1, 6, "", ("93.184.216.34", 80))]
 
-        class Resp:
-            headers = {"Content-Type": "text/html"}
+        class FakeResp:
+            status = 200
+            def getheaders(self):
+                return [("Content-Type", "text/html")]
             def read(self, n=-1):
                 return b"<html>halo publik</html>"
-            def __enter__(self):
-                return self
-            def __exit__(self, *a):
-                return False
+            def close(self):
+                pass
+
+        class FakeConn:
+            def __init__(self, host, port, timeout=None):
+                pass
+            def request(self, method, path, headers=None):
+                pass
+            def getresponse(self):
+                return FakeResp()
+            def close(self):
+                pass
 
         with mock.patch("core.tools.socket.getaddrinfo",
                         return_value=fake_dns), \
-             mock.patch("core.tools.urllib.request.build_opener") as bo:
-            bo.return_value.open.return_value = Resp()
+             mock.patch("core.tools.http.client.HTTPConnection",
+                        FakeConn):
             out = self.run_tool("fetch_url",
                                 {"url": "http://contoh.example/"})
         self.assertIn("halo publik", out)
@@ -106,15 +116,45 @@ if __name__ == "__main__":
 
 
 class TestFetchRedirectGuard(unittest.TestCase):
-    def test_redirect_to_private_rejected_before_follow(self):
-        handler = tools._SafeRedirectHandler()
-        req = tools.urllib.request.Request("http://contoh.example/")
-        with self.assertRaises(Exception):
-            handler.redirect_request(
-                req, None, 302, "Found", {},
-                "http://127.0.0.1:20128/v1/models")
+    def test_redirect_to_private_rejected(self):
+        cfg = {"tools": {"read_roots": ["work"],
+                         "write_roots": ["work"],
+                         "fetch_enabled": True},
+               "deny_paths": [], "company_root": "/tmp"}
+        dns_calls = {"n": 0}
 
+        def dns(host, port, *a, **kw):
+            dns_calls["n"] += 1
+            ip = "93.184.216.34" if host == "contoh.example" \
+                else "127.0.0.1"
+            return [(2, 1, 6, "", (ip, port or 80))]
 
+        class FakeResp:
+            status = 302
+            def getheaders(self):
+                return [("Location", "http://127.0.0.1:20128/v1")]
+            def read(self, n=-1):
+                return b""
+            def close(self):
+                pass
+
+        class FakeConn:
+            def __init__(self, host, port, timeout=None):
+                pass
+            def request(self, method, path, headers=None):
+                pass
+            def getresponse(self):
+                return FakeResp()
+            def close(self):
+                pass
+
+        with mock.patch("core.tools.socket.getaddrinfo",
+                        side_effect=dns), \
+             mock.patch("core.tools.http.client.HTTPConnection",
+                        FakeConn):
+            out = tools.run_tool(cfg, "marketing", "fetch_url",
+                                 {"url": "http://contoh.example/"})
+        self.assertTrue(out.startswith("Gagal:"), out)
 class TestWriteTools(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

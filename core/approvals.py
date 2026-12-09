@@ -87,15 +87,22 @@ def decide(conn, approval_id, decision, decided_by, note="", now=None):
 
 def expire_due(conn, now=None):
     moment = _now(now)
-    due = [dict(r) for r in conn.execute(
-        "SELECT * FROM approvals WHERE status='pending' "
-        "AND expires_at < ?", (moment.isoformat(),)).fetchall()]
     expired = []
-    for row in due:
-        conn.execute(
-            "UPDATE approvals SET status='expired', decided_at=? "
-            "WHERE id=? AND status='pending'",
-            (moment.isoformat(), row["id"]))
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        due = [dict(r) for r in conn.execute(
+            "SELECT * FROM approvals WHERE status='pending' "
+            "AND expires_at < ?", (moment.isoformat(),)).fetchall()]
+        for row in due:
+            cur = conn.execute(
+                "UPDATE approvals SET status='expired', decided_at=? "
+                "WHERE id=? AND status='pending'",
+                (moment.isoformat(), row["id"]))
+            if cur.rowcount == 1:
+                expired.append({**row, "status": "expired",
+                                "decided_at": moment.isoformat()})
         conn.commit()
-        expired.append(get(conn, row["id"]))
-    return expired
+        return expired
+    except Exception:
+        conn.rollback()
+        raise

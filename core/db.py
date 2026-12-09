@@ -101,6 +101,10 @@ class _CursorProxy:
         self._lock = lock
 
     @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    @property
     def lastrowid(self):
         return self._cursor.lastrowid
 

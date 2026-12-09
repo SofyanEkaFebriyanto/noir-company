@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass
 
 from core import audit
@@ -97,7 +97,8 @@ def lane_for(cfg, division):
 
 
 def _lane_key(lane_cfg):
-    return (lane_cfg.get("url", "mock://"), lane_cfg.get("model", ""))
+    return (lane_cfg.get("url", "mock://"), lane_cfg.get("model", ""),
+            lane_cfg.get("api_key_env", ""))
 
 
 class LLMQueue:
@@ -122,6 +123,9 @@ class LLMQueue:
 
     def submit(self, priority, agent_id, messages, lane_cfg):
         future = Future()
+        if self._stopped.is_set():
+            future.set_exception(LaneError("antrian LLM berhenti"))
+            return future
         key = _lane_key(lane_cfg)
         with self._lock:
             q = self._lanes.get(key)
@@ -142,12 +146,11 @@ class LLMQueue:
 
     def start(self):
         with self._lock:
-            if self._started:
-                return
             self._started = True
             self._stopped.clear()
             for key, q in self._lanes.items():
-                if key not in self._threads:
+                thread = self._threads.get(key)
+                if thread is None or not thread.is_alive():
                     self._spawn(key, q)
 
     def stop(self):
@@ -173,7 +176,11 @@ class LLMQueue:
                 audit.log(self.conn, agent_id, "llm_skipped",
                           {"reason": "dibatalkan penunggu"})
                 continue
-            self._run(agent_id, messages, lane_cfg, future)
+            try:
+                self._run(agent_id, messages, lane_cfg, future)
+            except Exception as e:
+                audit.log(self.conn, agent_id, "llm_worker_error",
+                          {"error": str(e)[:200]})
 
     def _run(self, agent_id, messages, lane_cfg, future):
         urls = [lane_cfg.get("url", "mock://")] + \
@@ -199,10 +206,18 @@ class LLMQueue:
                            "tokens_in": result.tokens_in,
                            "tokens_out": result.tokens_out,
                            "duration_s": round(time.time() - started, 2)})
-                future.set_result(result)
+                try:
+                    future.set_result(result)
+                except InvalidStateError:
+                    audit.log(self.conn, agent_id, "llm_late_result",
+                              {"reason": "penunggu sudah menyerah, "
+                                         "hasil dibuang"})
                 return
             if attempt < self.max_attempts - 1 and self.backoff:
                 delay = self.backoff[min(attempt, len(self.backoff) - 1)]
                 if delay:
                     time.sleep(delay)
-        future.set_exception(last_error or LaneError("lane gagal"))
+        try:
+            future.set_exception(last_error or LaneError("lane gagal"))
+        except InvalidStateError:
+            pass

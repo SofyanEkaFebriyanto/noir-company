@@ -108,15 +108,22 @@ class Scheduler:
 
     def start(self):
         self._stopped.clear()
-        for target, name in ((self._wake_worker, "wake-worker"),
-                             (self._routine_ticker, "routine-ticker")):
+        # Pool wake: lane per divisi paralel tidak berarti bila loop
+        # agent serial di satu thread. _running menjaga satu loop
+        # per divisi; prioritas antrean tetap berlaku saat worker
+        # bebas mengambil wake berikutnya.
+        workers = [(self._wake_worker, f"wake-worker-{i}")
+                   for i in range(8)]
+        workers.append((self._routine_ticker, "routine-ticker"))
+        for target, name in workers:
             t = threading.Thread(target=target, name=name, daemon=True)
             t.start()
             self._threads.append(t)
 
     def stop(self):
         self._stopped.set()
-        self._wakes.put((99, next(self._counter), None, None))
+        for _ in range(8):
+            self._wakes.put((99, next(self._counter), None, None))
 
     def _wake_worker(self):
         while not self._stopped.is_set():
@@ -223,10 +230,14 @@ class Scheduler:
         except Exception as e:
             audit.log(self.conn, "system", "digest_error",
                       {"error": str(e)[:300]})
-        for approval in approvals.expire_due(self.conn):
-            audit.log(self.conn, "system", "approval_expired",
-                      {"approval": approval["id"]})
-            self.on_approval_decided(approval)
+        try:
+            for approval in approvals.expire_due(self.conn):
+                audit.log(self.conn, "system", "approval_expired",
+                          {"approval": approval["id"]})
+                self.on_approval_decided(approval)
+        except Exception as e:
+            audit.log(self.conn, "system", "approval_expiry_error",
+                      {"error": str(e)[:300]})
         now = datetime.now(timezone.utc)
         quiet = is_quiet(now, self.cfg)
         for division in profiles.list_divisions(self.agents_dir):
@@ -435,6 +446,11 @@ class Scheduler:
             return f"Task #{task['id']} sekarang {task['status']}."
         if action.type == "request_approval":
             task_id = action.params.get("task_id")
+            if task_id is not None:
+                task = tasks.get(self.conn, task_id)
+                if task is None or task["owner"] != division:
+                    return ("Gagal: task_id harus task milikmu "
+                            "sendiri.")
             try:
                 approval_id = approvals.create(
                     self.conn, action.params["kind"],
@@ -461,9 +477,11 @@ class Scheduler:
         if action.type == "tool":
             name = action.params.get("name", "")
             args = action.params.get("args") or {}
+            safe_args = {k: (f"<{len(str(v))} char>"
+                             if k == "content" else str(v)[:200])
+                         for k, v in args.items()}
             audit.log(self.conn, division, "tool_call",
-                      {"tool": name,
-                       "args": str(args)[:300]})
+                      {"tool": name, "args": safe_args})
             result = tools.run_tool(self.cfg, division, name, args,
                                     conn=self.conn)
             return f"Hasil tool {name}:\n{result[:4000]}"

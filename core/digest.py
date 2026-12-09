@@ -9,15 +9,17 @@ WIB = timezone(timedelta(hours=7), "WIB")
 
 def build(conn, cfg, now=None):
     now = now or datetime.now(timezone.utc)
-    since = (now - timedelta(hours=24)).isoformat()
+    since = (now.astimezone(timezone.utc)
+             - timedelta(hours=24)).isoformat()
     done = [t for t in tasks.list_tasks(conn, status="selesai",
                                         limit=100)
             if t["updated_at"] >= since]
     failed = [t for t in tasks.list_tasks(conn, status="gagal",
                                           limit=100)
               if t["updated_at"] >= since]
-    open_tasks = [t for t in tasks.list_tasks(conn, limit=200)
-                  if t["status"] in tasks.ACTIVE]
+    open_tasks = [dict(r) for r in conn.execute(
+        "SELECT * FROM tasks WHERE status IN "
+        "('baru','jalan','menunggu_approval') ORDER BY id").fetchall()]
     pending = approvals.list_pending(conn)
     errors = [r for r in audit.recent(conn, 200)
               if r["action"] in ("llm_error", "wake_lane_error",
@@ -41,6 +43,15 @@ def build(conn, cfg, now=None):
     for a in pending:
         lines.append(f"- #{a['id']} [{a['kind']}] {a['title']} "
                      f"dari {a['agent']}")
+    yesterday = (now.astimezone(WIB) - timedelta(days=1)).strftime(
+        "%Y-%m-%d")
+    spent = conn.execute(
+        "SELECT agent_id, llm_calls FROM budget WHERE day=? "
+        "AND llm_calls > 0 ORDER BY llm_calls DESC",
+        (yesterday,)).fetchall()
+    if spent:
+        lines.append("Budget LLM kemarin: " + ", ".join(
+            f"{r['agent_id']} {r['llm_calls']}" for r in spent))
     if errors:
         lines.append(f"Error lane/agent 24 jam: {len(errors)} "
                      f"(detail di audit)")

@@ -119,7 +119,8 @@ def update(conn, task_id, actor, status=None, result=None):
         conn.execute(
             "UPDATE tasks SET status=?, result=?, updated_at=? WHERE id=?",
             (status or task["status"],
-             result if result is not None else task["result"],
+             str(result)[:4000] if result is not None
+             else task["result"],
              _now(), task_id))
         conn.commit()
         return get(conn, task_id)
