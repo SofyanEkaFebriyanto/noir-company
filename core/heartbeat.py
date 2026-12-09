@@ -6,7 +6,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from core import actions as actions_mod
-from core import (approvals, audit, budget, bus, context, llm,
+from core import (approvals, audit, budget, bus, context, digest, llm,
                   profiles, tasks, tools)
 
 WIB = timezone(timedelta(hours=7), "WIB")
@@ -218,6 +218,11 @@ class Scheduler:
                if approval.get("decision_note") else ""))
 
     def _tick_routine(self):
+        try:
+            digest.maybe_send(self)
+        except Exception as e:
+            audit.log(self.conn, "system", "digest_error",
+                      {"error": str(e)[:300]})
         for approval in approvals.expire_due(self.conn):
             audit.log(self.conn, "system", "approval_expired",
                       {"approval": approval["id"]})
