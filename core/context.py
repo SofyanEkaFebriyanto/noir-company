@@ -63,11 +63,13 @@ def build_messages(profile, policy_text, inbox, budget_left,
         inbox_text = "\n\n".join(parts)
     else:
         inbox_text = "(tidak ada pesan baru)"
+    def _flat(text):
+        return " ".join(str(text).split())
     task_lines = "\n".join(
-        f"- #{t['id']} [{t['status']}] {t['title']} "
+        f"- #{t['id']} [{t['status']}] {_flat(t['title'])} "
         f"(dari {t['created_by']})"
-        + (f": {str(t['description'])[:300]}" if t.get("description")
-           else "")
+        + (f": {_flat(t['description'])[:300]}"
+           if t.get("description") else "")
         for t in (active_tasks or [])) or "(tidak ada task aktif)"
     approval_lines = "\n".join(
         f"- #{a['id']} [{a['kind']}] {a['title']} (menunggu Bos)"

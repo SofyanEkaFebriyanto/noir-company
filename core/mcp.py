@@ -65,16 +65,18 @@ def handle(app, scope, payload):
         return _error(None, -32600, "Invalid Request")
     req_id = payload.get("id")
     method = payload["method"]
-    params = payload.get("params") or {}
+    params = payload.get("params", {})
     if not isinstance(params, dict):
         return _error(req_id, -32602, "params harus objek")
+    if "id" not in payload:
+        # notification JSON-RPC: tidak dieksekusi sebagai request,
+        # tidak dibalas
+        return None
     if method == "initialize":
         return _result(req_id, {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "noir-company", "version": "3.0"}})
-    if method == "notifications/initialized":
-        return None
     if method == "ping":
         return _result(req_id, {})
     if method == "tools/list":
@@ -86,7 +88,7 @@ def handle(app, scope, payload):
 
 def _call(app, scope, req_id, params):
     name = params.get("name")
-    args = params.get("arguments") or {}
+    args = params.get("arguments", {})
     if not isinstance(args, dict):
         return _error(req_id, -32602, "arguments harus objek")
     known = {t["name"] for t in tool_defs(scope)}
@@ -105,6 +107,24 @@ def _call(app, scope, req_id, params):
 
 class _ToolError(Exception):
     pass
+
+
+def _int_arg(args, key):
+    value = args.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _ToolError(f"{key} harus integer")
+    return value
+
+
+def _str_arg(args, key, required=False):
+    value = args.get(key)
+    if value is None:
+        if required:
+            raise _ToolError(f"{key} wajib diisi")
+        return None
+    if not isinstance(value, str):
+        raise _ToolError(f"{key} harus string")
+    return value
 
 
 def _require_division(app, division):
@@ -150,11 +170,13 @@ def _dispatch(app, scope, name, args):
     if name == "list_agents":
         return {"agents": app.agents_view()}
     if name == "agent_profile":
-        division = _require_division(app, args.get("division"))
+        division = _require_division(
+            app, _str_arg(args, "division", required=True))
         return profile_view(app, division)
     if name == "brief_agent":
-        division = _require_division(app, args.get("division"))
-        title = str(args.get("title") or "").strip()
+        division = _require_division(
+            app, _str_arg(args, "division", required=True))
+        title = (_str_arg(args, "title", required=True) or "").strip()
         if not title:
             raise _ToolError("title wajib diisi")
         try:
@@ -170,7 +192,7 @@ def _dispatch(app, scope, name, args):
             priority=llm.PRIO_BOS if scope == "bos" else llm.PRIO_TASK)
         return {"task_id": task_id, "owner": division}
     if name == "read_thread":
-        thread_id = args.get("thread_id")
+        thread_id = _int_arg(args, "thread_id")
         participants = bus.thread_participants(conn, thread_id)
         if not participants:
             raise _ToolError(f"thread {thread_id} tidak ada")
@@ -178,9 +200,10 @@ def _dispatch(app, scope, name, args):
                 "messages": bus.thread_messages(conn, thread_id)}
     if name == "list_tasks":
         return {"tasks": tasks.list_tasks(
-            conn, status=args.get("status"), owner=args.get("owner"))}
+            conn, status=_str_arg(args, "status"),
+            owner=_str_arg(args, "owner"))}
     if name == "task_report":
-        report = task_report_view(app, args.get("task_id"))
+        report = task_report_view(app, _int_arg(args, "task_id"))
         if report is None:
             raise _ToolError(f"task {args.get('task_id')} tidak ada")
         return report
@@ -192,9 +215,9 @@ def _dispatch(app, scope, name, args):
             raise _ToolError("hanya Bos yang bisa memutuskan approval")
         try:
             approval = approvals.decide(
-                conn, int(args.get("approval_id")),
-                str(args.get("decision") or ""), "bos",
-                note=str(args.get("note") or ""))
+                conn, _int_arg(args, "approval_id"),
+                _str_arg(args, "decision", required=True), "bos",
+                note=_str_arg(args, "note") or "")
         except (approvals.ApprovalClosed,
                 approvals.ApprovalRejected, TypeError, ValueError) as e:
             raise _ToolError(str(e))

@@ -416,10 +416,10 @@ def make_handler(app):
                 length = -1
             if length < 0 or length > self.MAX_BODY:
                 return self._send(413, {"error": "body terlalu besar"})
-            raw = self.rfile.read(length) if length else b"{}"
             scope = self._guard({"bos", "manajer"})
             if scope is None:
                 return
+            raw = self.rfile.read(length) if length else b"{}"
             try:
                 payload = json.loads(raw or b"{}")
             except json.JSONDecodeError:

@@ -8,7 +8,7 @@ class McpBase(E2EBase):
             raw=None):
         payload = raw if raw is not None else {
             "jsonrpc": "2.0", "id": req_id, "method": method,
-            "params": params or {}}
+            "params": params if params is not None else {}}
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/mcp", method="POST",
             data=json.dumps(payload).encode(),
