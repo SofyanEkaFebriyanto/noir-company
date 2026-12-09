@@ -1,0 +1,320 @@
+"""Scheduler heartbeat: bangunkan agent, loop terbatas, anti-loop, rem."""
+import itertools
+import os
+import queue
+import threading
+from datetime import datetime, timedelta, timezone
+
+from core import actions as actions_mod
+from core import audit, budget, bus, context, llm, profiles
+
+WIB = timezone(timedelta(hours=7), "WIB")
+MAX_MEMORY_FILE = 64 * 1024
+
+
+def is_quiet(now_wib, cfg):
+    """Jam tenang: 23:00-06:00 WIB, atau weekend di luar 08:00-20:00."""
+    local = now_wib.astimezone(WIB)
+    if local.hour >= 23 or local.hour < 6:
+        return True
+    if local.weekday() >= 5 and not (8 <= local.hour < 20):
+        return True
+    return False
+
+
+class Scheduler:
+    def __init__(self, conn, cfg, queue_, agents_dir, policy_text):
+        self.conn = conn
+        self.cfg = cfg
+        self.queue = queue_
+        self.agents_dir = agents_dir
+        self.policy_text = policy_text
+        self._wakes = queue.PriorityQueue()
+        self._counter = itertools.count()
+        self._running = set()
+        self._lock = threading.Lock()
+        self._threads = []
+        self._stopped = threading.Event()
+
+    # ---------- status & kill switch ----------
+
+    def _ensure_agent_row(self, division):
+        profile = profiles.load_profile(self.agents_dir, division)
+        self.conn.execute(
+            "INSERT OR IGNORE INTO agents(id, division, name, created_at) "
+            "VALUES(?,?,?,?)",
+            (division, division, profile.name,
+             datetime.now(timezone.utc).isoformat()))
+        self.conn.commit()
+        return profile
+
+    def _set_status(self, division, status):
+        self.conn.execute(
+            "UPDATE agents SET status=? WHERE id=?", (status, division))
+        self.conn.commit()
+
+    def agent_status(self, division):
+        row = self.conn.execute(
+            "SELECT status FROM agents WHERE id=?", (division,)).fetchone()
+        return row["status"] if row else "sleeping"
+
+    def kill_switch_on(self):
+        row = self.conn.execute(
+            "SELECT value FROM kv WHERE key='kill_switch'").fetchone()
+        return bool(row and row["value"] == "on")
+
+    def kill(self, division=None):
+        """division None = kill switch global."""
+        if division is None:
+            self.conn.execute(
+                "INSERT INTO kv(key,value) VALUES('kill_switch','on') "
+                "ON CONFLICT(key) DO UPDATE SET value='on'")
+            self.conn.commit()
+            audit.log(self.conn, "bos", "kill_switch", {"scope": "global"})
+        else:
+            self._ensure_agent_row(division)
+            self._set_status(division, "killed")
+            audit.log(self.conn, "bos", "kill_agent", {"agent": division})
+
+    def revive(self, division=None):
+        if division is None:
+            self.conn.execute(
+                "INSERT INTO kv(key,value) VALUES('kill_switch','off') "
+                "ON CONFLICT(key) DO UPDATE SET value='off'")
+            self.conn.commit()
+            audit.log(self.conn, "bos", "kill_switch_off",
+                      {"scope": "global"})
+        else:
+            self._ensure_agent_row(division)
+            self._set_status(division, "sleeping")
+            audit.log(self.conn, "bos", "revive_agent",
+                      {"agent": division})
+
+    # ---------- wake ----------
+
+    def wake(self, division, reason, priority=llm.PRIO_HEARTBEAT):
+        """Enqueue bangun. Agent killed tidak bisa dibangunkan agent lain;
+        hanya Bos (priority PRIO_BOS dari API) yang boleh memaksa, dan itu
+        pun run_wake tetap menolak selama status killed."""
+        self._wakes.put((priority, next(self._counter), division, reason))
+
+    def start(self):
+        self._stopped.clear()
+        for target, name in ((self._wake_worker, "wake-worker"),
+                             (self._routine_ticker, "routine-ticker")):
+            t = threading.Thread(target=target, name=name, daemon=True)
+            t.start()
+            self._threads.append(t)
+
+    def stop(self):
+        self._stopped.set()
+        self._wakes.put((99, next(self._counter), None, None))
+
+    def _wake_worker(self):
+        while not self._stopped.is_set():
+            try:
+                _, _, division, reason = self._wakes.get(timeout=5)
+            except queue.Empty:
+                continue
+            if division is None:
+                break
+            with self._lock:
+                if division in self._running:
+                    continue  # sudah jalan; inbox terbaca di loop itu
+                self._running.add(division)
+            try:
+                self.run_wake(division, reason)
+            except Exception as e:  # worker tidak boleh mati karena 1 agent
+                audit.log(self.conn, "system", "wake_error",
+                          {"agent": division, "error": str(e)[:300]})
+            finally:
+                with self._lock:
+                    self._running.discard(division)
+
+    def _routine_ticker(self):
+        divisions = profiles.list_divisions(self.agents_dir)
+        # geser jadwal awal antar divisi supaya tidak serempak
+        now = datetime.now(timezone.utc)
+        for i, division in enumerate(divisions):
+            key = f"last_routine:{division}"
+            row = self.conn.execute(
+                "SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+            if row is None:
+                seeded = now - timedelta(minutes=i * 7)
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO kv(key,value) VALUES(?,?)",
+                    (key, seeded.isoformat()))
+        self.conn.commit()
+        while not self._stopped.is_set():
+            self._stopped.wait(60)
+            if self._stopped.is_set():
+                break
+            self._tick_routine()
+
+    def _tick_routine(self):
+        now = datetime.now(timezone.utc)
+        quiet = is_quiet(now, self.cfg)
+        for division in profiles.list_divisions(self.agents_dir):
+            profile = profiles.load_profile(self.agents_dir, division)
+            interval_h = (self.cfg["heartbeat"]["quiet_hours"] if quiet
+                          else profile.config.get(
+                              "heartbeat_hours",
+                              self.cfg["heartbeat"]["routine_hours"]))
+            row = self.conn.execute(
+                "SELECT value FROM kv WHERE key=?",
+                (f"last_routine:{division}",)).fetchone()
+            last = (datetime.fromisoformat(row["value"])
+                    if row else now - timedelta(hours=interval_h + 1))
+            if now - last >= timedelta(hours=interval_h):
+                self.conn.execute(
+                    "INSERT INTO kv(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (f"last_routine:{division}", now.isoformat()))
+                self.conn.commit()
+                self.wake(division, "heartbeat rutin")
+
+    # ---------- inti loop ----------
+
+    def _budget_cfg(self, profile):
+        cfg = dict(self.cfg["budget"])
+        if profile.config.get("budget_llm_calls"):
+            cfg["llm_calls_per_agent_day"] = \
+                profile.config["budget_llm_calls"]
+        return cfg
+
+    def run_wake(self, division, reason):
+        profile = self._ensure_agent_row(division)
+        if self.kill_switch_on() or self.agent_status(division) == "killed":
+            audit.log(self.conn, "system", "wake_skipped",
+                      {"agent": division, "reason": reason})
+            return {"steps": 0, "stopped": "killed", "actions": []}
+        self._set_status(division, "awake")
+        audit.log(self.conn, division, "wake", {"reason": reason})
+        peers = [{"division": d,
+                  "name": profiles.load_profile(self.agents_dir, d).name}
+                 for d in profiles.list_divisions(self.agents_dir)]
+        inbox = bus.inbox(self.conn, division)
+        inbox_ids = [m["id"] for m in inbox]
+        step_results = []
+        done_actions = []
+        stopped = "max_steps"
+        max_steps = self.cfg["heartbeat"]["max_steps_per_wake"]
+        format_retried = False
+        steps = 0
+        while steps < max_steps:
+            if self.kill_switch_on() or \
+                    self.agent_status(division) == "killed":
+                stopped = "killed"
+                break
+            bcfg = self._budget_cfg(profile)
+            if not budget.try_consume_llm(self.conn, division, bcfg):
+                stopped = "budget"
+                self._set_status(division, "budget_out")
+                break
+            left = budget.remaining(self.conn, division, bcfg)
+            messages = context.build_messages(
+                profile, self.policy_text, inbox, left, step_results,
+                peers=peers)
+            priority = (llm.PRIO_BOS if reason == "bos"
+                        else llm.PRIO_TASK if inbox
+                        else llm.PRIO_HEARTBEAT)
+            future = self.queue.submit(priority, division, messages)
+            try:
+                result = future.result(timeout=300)
+            except Exception as e:
+                budget.refund_llm(self.conn, division, bcfg)
+                audit.log(self.conn, division, "wake_lane_error",
+                          {"error": str(e)[:300]})
+                stopped = "lane_error"
+                break
+            steps += 1
+            if inbox_ids:
+                bus.mark_read(self.conn, division, inbox_ids)
+                inbox_ids = []
+                inbox = []
+            try:
+                action = actions_mod.parse_action(result.content)
+            except actions_mod.ActionInvalid as e:
+                audit.log(self.conn, division, "action_invalid",
+                          {"error": str(e), "raw": result.content[:300]})
+                if format_retried:
+                    stopped = "invalid_action"
+                    break
+                format_retried = True
+                step_results.append(
+                    f"Aksi sebelumnya tidak valid ({e}). "
+                    f"Jawab hanya satu blok JSON aksi yang benar.")
+                continue
+            audit.log(self.conn, division, "agent_action",
+                      {"type": action.type, "params": action.params})
+            done_actions.append(action.type)
+            if action.type == "sleep":
+                stopped = "sleep"
+                break
+            outcome = self._execute(division, profile, action)
+            step_results.append(outcome)
+        if self.agent_status(division) == "awake":
+            self._set_status(division, "sleeping")
+        audit.log(self.conn, division, "wake_done",
+                  {"steps": steps, "stopped": stopped,
+                   "actions": done_actions})
+        return {"steps": steps, "stopped": stopped,
+                "actions": done_actions}
+
+    def _execute(self, division, profile, action):
+        bcfg = self._budget_cfg(profile)
+        if action.type == "send_message":
+            to = action.params["to"]
+            if to not in profiles.list_divisions(self.agents_dir):
+                return f"Gagal: divisi tujuan {to!r} tidak ada."
+            if not budget.try_consume_message(self.conn, division, bcfg):
+                return "Gagal: budget pesan hari ini habis."
+            thread_id = action.params.get("thread_id")
+            try:
+                if thread_id is None:
+                    thread_id = bus.create_thread(
+                        self.conn, division, action.params["title"],
+                        [division, to])
+                bus.send_message(
+                    self.conn, thread_id, division, to, "chat",
+                    action.params["body"],
+                    max_turns=self.cfg["heartbeat"]["max_thread_turns"])
+            except bus.ThreadClosed as e:
+                return f"Gagal kirim: {e}. Thread ditutup, ringkas ke Bos bila penting."
+            if to != division:
+                self.wake(to, f"pesan dari {division}",
+                          priority=llm.PRIO_TASK)
+            return f"Pesan terkirim ke {to} di thread {thread_id}."
+        if action.type == "report":
+            thread_id = self._report_thread(division)
+            bus.send_message(
+                self.conn, thread_id, division, "bos", "report",
+                f"{action.params['title']}\n\n{action.params['body']}",
+                max_turns=self.cfg["heartbeat"]["max_thread_turns"])
+            return "Laporan terkirim ke Bos."
+        if action.type == "update_memory":
+            path = os.path.join(self.agents_dir, division, "MEMORY.md")
+            stamp = datetime.now(WIB).strftime("%Y-%m-%d %H:%M WIB")
+            entry = f"\n- [{stamp}] {action.params['append']}\n"
+            current = os.path.getsize(path) if os.path.exists(path) else 0
+            if current + len(entry.encode()) > MAX_MEMORY_FILE:
+                return "Gagal: MEMORY.md penuh, ringkas dulu lewat laporan ke Bos."
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(entry)
+            return "Memory diperbarui."
+        return f"Aksi {action.type} tidak dikenal."
+
+    def _report_thread(self, division):
+        key = f"report_thread:{division}"
+        row = self.conn.execute(
+            "SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        if row:
+            return int(row["value"])
+        thread_id = bus.create_thread(
+            self.conn, division, f"Laporan {division}", [division])
+        self.conn.execute(
+            "INSERT INTO kv(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(thread_id)))
+        self.conn.commit()
+        return thread_id

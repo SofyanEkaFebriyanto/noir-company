@@ -15,7 +15,7 @@ ACTIVE_V1 = ["marketing", "finance", "engineering", "research", "product"]
 DEFAULT_AGENT_CONFIG = {
     "name": "",
     "heartbeat_hours": 2,
-    "budget_llm_calls": 40,
+    "budget_llm_calls": None,  # None = ikut config global
     "active_v1": False,
 }
 

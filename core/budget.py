@@ -97,3 +97,12 @@ def top_up(conn, agent_id, extra_llm, now=None, reset_hour_wib=7):
         "UPDATE budget SET top_up=top_up+? WHERE agent_id=? AND day=?",
         (extra_llm, agent_id, day))
     conn.commit()
+
+
+def refund_llm(conn, agent_id, cfg, now=None):
+    """Kembalikan 1 reservasi panggilan LLM (lane gagal, tidak terpakai)."""
+    day = budget_day(now, cfg.get("reset_hour_wib", 7))
+    conn.execute(
+        "UPDATE budget SET llm_calls=MAX(0, llm_calls-1) "
+        "WHERE agent_id=? AND day=?", (agent_id, day))
+    conn.commit()
