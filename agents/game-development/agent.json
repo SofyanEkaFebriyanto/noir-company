@@ -1,0 +1,6 @@
+{
+  "name": "Gita",
+  "heartbeat_hours": 6,
+  "budget_llm_calls": 10,
+  "active_v1": false
+}
