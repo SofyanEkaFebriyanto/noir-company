@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from core import actions as actions_mod
 from core import (approvals, audit, budget, bus, context, digest,
-                  executor, llm, profiles, tasks, tools)
+                  executor, goals, llm, profiles, tasks, tools)
 
 WIB = timezone(timedelta(hours=7), "WIB")
 MAX_MEMORY_FILE = 64 * 1024
@@ -315,7 +315,8 @@ class Scheduler:
                 peers=peers,
                 active_tasks=tasks.active_for(self.conn, division),
                 pending_approvals=approvals.pending_for(
-                    self.conn, division))
+                    self.conn, division),
+                goals_block=goals.context_block(self.conn))
             priority = (llm.PRIO_BOS if reason == "bos"
                         else llm.PRIO_TASK if inbox
                         else llm.PRIO_HEARTBEAT)

@@ -33,7 +33,7 @@ ke divisi terkait atau laporkan ke Bos apa adanya."""
 
 def build_messages(profile, policy_text, inbox, budget_left,
                    step_results, peers=None, active_tasks=None,
-                   pending_approvals=None):
+                   pending_approvals=None, goals_block=""):
     peers = peers or []
     peer_lines = "\n".join(
         f"- {p['division']}: {p['name']}" for p in peers
@@ -83,6 +83,7 @@ def build_messages(profile, policy_text, inbox, budget_left,
         f"## Memory pribadimu\n\n{memory_tail}\n\n"
         f"## Inbox belum dibaca\n\n{inbox_text}\n\n"
         f"## Task aktif milikmu\n\n{task_lines}\n\n"
+        f"{goals_block}"
         f"{approval_block}"
         f"## Sisa budget hari ini\n\n"
         f"Panggilan LLM: {budget_left.get('llm_calls', '?')}, "

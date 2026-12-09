@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS approvals(
   command_fingerprint TEXT, consumed_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_approvals_status
   ON approvals(status, id);
+CREATE TABLE IF NOT EXISTS goals(
+  id INTEGER PRIMARY KEY, title TEXT, detail TEXT,
+  status TEXT DEFAULT 'aktif', created_by TEXT,
+  created_at TEXT, updated_at TEXT);
 """
 
 DEFAULT_CONFIG = {

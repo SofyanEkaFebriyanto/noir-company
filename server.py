@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from core import (approvals, audit, auth, budget, bus, db, executor,
-                  heartbeat, llm, mcp, profiles, tasks)
+                  goals, heartbeat, llm, mcp, profiles, tasks)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -248,6 +248,9 @@ def make_handler(app):
             if path == "/api/approvals":
                 return self._send(200, {
                     "approvals": approvals.list_recent(app.conn)})
+            if path == "/api/goals":
+                return self._send(200, {
+                    "goals": goals.list_goals(app.conn)})
             if path == "/api/audit":
                 try:
                     n = int(parse_qs(parsed.query).get("n", ["50"])[0])
@@ -281,6 +284,34 @@ def make_handler(app):
                 if scope is None:
                     return
                 return self._post_message(path, scope, body)
+            if path == "/api/goals":
+                scope = self._guard({"bos", "manajer"})
+                if scope is None:
+                    return
+                try:
+                    goal_id = goals.create(
+                        app.conn, body.get("title", ""),
+                        body.get("detail", ""), scope)
+                except goals.GoalRejected as e:
+                    return self._send(400, {"error": str(e)})
+                audit.log(app.conn, scope, "create_goal",
+                          {"goal": goal_id})
+                return self._send(201, {"goal_id": goal_id})
+            m = re.fullmatch(r"/api/goals/(\d+)/status", path)
+            if m:
+                scope = self._guard({"bos", "manajer"})
+                if scope is None:
+                    return
+                try:
+                    goal = goals.set_status(
+                        app.conn, int(m.group(1)),
+                        body.get("status", ""))
+                except goals.GoalRejected as e:
+                    return self._send(400, {"error": str(e)})
+                audit.log(app.conn, scope, "goal_status",
+                          {"goal": goal["id"],
+                           "status": goal["status"]})
+                return self._send(200, {"goal": goal})
             if path == "/api/tasks":
                 scope = self._guard({"bos", "manajer"})
                 if scope is None:
