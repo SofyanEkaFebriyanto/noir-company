@@ -194,3 +194,9 @@ section { margin-bottom: 28px; }
 }
 
 [hidden] { display: none !important; }
+.exec-row { margin: 6px 0; font-size: 14px; }
+.exec-row code { background: var(--panel-2, rgba(255,255,255,.06));
+  padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+.exec-dot { display: inline-block; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--accent, #e8b84b);
+  margin-right: 6px; }

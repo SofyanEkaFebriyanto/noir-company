@@ -38,6 +38,10 @@ def create(conn, kind, title, detail, recommendation, agent,
     if command:
         fingerprint = command_fingerprint(
             command.get("argv") or [], command.get("cwd") or "")
+        # argv persis tampil di kartu approval Bos
+        detail = (str(detail or "") + "\nPerintah: "
+                  + json.dumps(command.get("argv") or [])
+                  + " (cwd " + str(command.get("cwd") or "") + ")")
     cur = conn.execute(
         "INSERT INTO approvals(kind, title, detail, recommendation, "
         "agent, task_id, status, created_at, expires_at, "

@@ -152,6 +152,25 @@ function renderApprovals(approvals) {
     </article>`).join("");
 }
 
+function renderExec(status, auditRows) {
+  $("exec-panel").hidden = false;
+  $("exec-allowlist").textContent =
+    (status.exec_allowlist || []).join(", ") || "kosong";
+  const active = status.exec_active || [];
+  $("exec-active").innerHTML = active.length ? active.map((r) => `
+    <p class="exec-row"><span class="exec-dot"></span>
+    ${esc(r.division)} menjalankan <code>${esc((r.argv || []).join(" "))}</code>
+    <span class="muted">${r.age_s} detik</span></p>`).join("")
+    : '<p class="muted">Tidak ada perintah berjalan.</p>';
+  const history = auditRows.filter((r) =>
+    r.action === "tool_call" && r.detail && r.detail.tool === "run_command");
+  $("exec-history").innerHTML = history.length ? history.map((r) => `
+    <p class="exec-row"><span class="a-time">${esc((r.ts || "").slice(11, 19))}</span>
+    ${esc(r.actor)} <code>${esc(JSON.stringify(
+      (r.detail.args || {}).argv || []))}</code></p>`).join("")
+    : '<p class="muted">Belum ada perintah dijalankan.</p>';
+}
+
 async function refresh() {
   if (!token) return;
   try {
@@ -170,6 +189,7 @@ async function refresh() {
     renderApprovals(approvals.approvals);
     const audit = await api("GET", "/api/audit?n=40");
     renderAudit(audit.audit);
+    renderExec(status, audit.audit);
     if (selectedThread) await openThread(selectedThread);
   } catch (e) { /* 401 sudah ditangani api() */ }
 }
