@@ -6,7 +6,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from core import actions as actions_mod
-from core import audit, budget, bus, context, llm, profiles, tasks
+from core import (audit, budget, bus, context, llm, profiles,
+                  tasks, tools)
 
 WIB = timezone(timedelta(hours=7), "WIB")
 MAX_MEMORY_FILE = 64 * 1024
@@ -369,6 +370,15 @@ class Scheduler:
             audit.log(self.conn, division, "update_task",
                       {"task": task["id"], "status": task["status"]})
             return f"Task #{task['id']} sekarang {task['status']}."
+        if action.type == "tool":
+            name = action.params.get("name", "")
+            args = action.params.get("args") or {}
+            audit.log(self.conn, division, "tool_call",
+                      {"tool": name,
+                       "args": str(args)[:300]})
+            result = tools.run_tool(self.cfg, division, name, args,
+                                    conn=self.conn)
+            return f"Hasil tool {name}:\n{result[:4000]}"
         if action.type == "report":
             if not budget.try_consume_message(self.conn, division, bcfg):
                 return "Gagal: budget pesan hari ini habis, laporan ditahan."

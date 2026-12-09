@@ -7,6 +7,8 @@ anti-SSRF: IP hasil resolusi wajib publik, redirect dicek ulang.
 Kegagalan dikembalikan sebagai string "Gagal: ..." untuk konteks agent.
 """
 import fnmatch
+import json
+import time
 import ipaddress
 import os
 import socket
@@ -164,11 +166,83 @@ def _fetch_url(cfg, division, args):
     return text
 
 
+def _write_target(cfg, division, path):
+    """Path tulis sah: di write root, subfolder divisi sendiri/shared."""
+    root = _root(cfg)
+    candidate = os.path.realpath(os.path.join(root, str(path or "")))
+    for rel in cfg["tools"]["write_roots"]:
+        allowed = os.path.realpath(os.path.join(root, rel))
+        if candidate.startswith(allowed + os.sep):
+            inner = os.path.relpath(candidate, allowed)
+            first = inner.split(os.sep)[0]
+            if first not in (division, "shared"):
+                return None
+            if _denied(cfg, candidate):
+                return None
+            return candidate
+    return None
+
+
+def _acquire_lock(conn, folder, division):
+    if conn is None:
+        return True
+    key = f"write_lock:{folder}"
+    row = conn.execute("SELECT value FROM kv WHERE key=?",
+                       (key,)).fetchone()
+    now = time.time()
+    if row:
+        try:
+            lock = json.loads(row["value"])
+        except (ValueError, TypeError):
+            lock = {}
+        if lock.get("division") not in (None, division) and \
+                lock.get("expires", 0) > now:
+            return False
+    conn.execute(
+        "INSERT INTO kv(key,value) VALUES(?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, json.dumps({"division": division,
+                          "expires": now + 600})))
+    conn.commit()
+    return True
+
+
+def _write(cfg, division, args, conn, append):
+    path = _write_target(cfg, division, args.get("path"))
+    if path is None:
+        return ("Gagal: path tulis harus di folder divisimu sendiri "
+                f"(work/{division}/) atau work/shared/, dan tidak "
+                "terlarang.")
+    content = str(args.get("content") or "")
+    if len(content.encode()) > MAX_WRITE:
+        return "Gagal: content melebihi 64 KB."
+    folder = os.path.dirname(path)
+    if not _acquire_lock(conn, folder, division):
+        return ("Gagal: folder sedang dikunci agent lain, "
+                "coba lagi nanti.")
+    os.makedirs(folder, exist_ok=True)
+    with open(path, "a" if append else "w", encoding="utf-8") as f:
+        f.write(content)
+    rel = os.path.relpath(path, _root(cfg))
+    return f"{'Ditambahkan ke' if append else 'Ditulis'} {rel} " \
+           f"({len(content.encode())} byte)."
+
+
+def _write_file(cfg, division, args, conn=None):
+    return _write(cfg, division, args, conn, append=False)
+
+
+def _append_file(cfg, division, args, conn=None):
+    return _write(cfg, division, args, conn, append=True)
+
+
 _HANDLERS = {
     "read_file": _read_file,
     "list_dir": _list_dir,
     "search_text": _search_text,
     "fetch_url": _fetch_url,
+    "write_file": _write_file,
+    "append_file": _append_file,
 }
 
 
@@ -180,6 +254,8 @@ def run_tool(cfg, division, name, args, conn=None):
                 f"Untuk langkah uang/kirim keluar/hapus/data pelanggan, "
                 f"pakai request_approval.")
     try:
+        if name in WRITE_TOOLS:
+            return handler(cfg, division, args or {}, conn=conn)
         return handler(cfg, division, args or {})
     except Exception as e:
         return f"Gagal: {str(e)[:200]}"

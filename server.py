@@ -374,6 +374,7 @@ def make_handler(app):
 
 def main():
     cfg = db.load_config(os.path.join(ROOT, "config.json"))
+    cfg["company_root"] = ROOT
     if not os.path.isabs(cfg["db_path"]):
         cfg["db_path"] = os.path.join(ROOT, cfg["db_path"])
     if not os.path.isabs(cfg["agents_dir"]):
