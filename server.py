@@ -212,6 +212,18 @@ def make_handler(app):
                 return self._send(200, view)
             if path == "/api/agents":
                 return self._send(200, {"agents": app.agents_view()})
+            m = re.fullmatch(r"/api/agents/([\w-]+)/profile", path)
+            if m:
+                if m.group(1) not in profiles.list_divisions(
+                        app.cfg["agents_dir"]):
+                    return self._send(404, {"error": "divisi tidak ada"})
+                return self._send(200, mcp.profile_view(app, m.group(1)))
+            m = re.fullmatch(r"/api/tasks/(\d+)/report", path)
+            if m:
+                report = mcp.task_report_view(app, int(m.group(1)))
+                if report is None:
+                    return self._send(404, {"error": "task tidak ada"})
+                return self._send(200, report)
             if path == "/api/threads":
                 return self._send(200, {"threads": bus.list_threads(app.conn)})
             m = re.fullmatch(r"/api/threads/(\d+)", path)

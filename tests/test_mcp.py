@@ -88,3 +88,78 @@ class TestMcpProtocol(McpBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMcpTools(McpBase):
+    def setUp(self):
+        self.start(['{"action":"sleep","reason":"beres"}'] * 20)
+
+    def test_brief_agent_creates_task_and_wakes(self):
+        is_err, out = self.tool_result("brief_agent", {
+            "division": "research", "title": "Riset tren",
+            "description": "3 tren minggu ini"}, token="mgr-secret")
+        self.assertFalse(is_err)
+        task_id = out["task_id"]
+        is_err, report = self.tool_result(
+            "task_report", {"task_id": task_id}, token="mgr-secret")
+        self.assertFalse(is_err)
+        self.assertEqual(report["task"]["owner"], "research")
+        self.assertEqual(report["task"]["created_by"], "manajer")
+        is_err, listing = self.tool_result(
+            "list_tasks", {"owner": "research"}, token="mgr-secret")
+        self.assertTrue(any(t["id"] == task_id
+                            for t in listing["tasks"]))
+
+    def test_brief_unknown_division_is_tool_error(self):
+        is_err, out = self.tool_result("brief_agent", {
+            "division": "tidak-ada", "title": "x"}, token="mgr-secret")
+        self.assertTrue(is_err)
+
+    def test_agent_profile_without_memory(self):
+        is_err, profile = self.tool_result(
+            "agent_profile", {"division": "marketing"},
+            token="mgr-secret")
+        self.assertFalse(is_err)
+        self.assertNotIn("memory", profile)
+        self.assertIn("Nadia", profile["identity"])
+
+    def test_read_thread_and_approvals(self):
+        code, data = self.call("POST", "/api/threads",
+                               token="mgr-secret",
+                               body={"to": "marketing",
+                                     "title": "Brief",
+                                     "body": "halo Nadia"})
+        self.assertEqual(code, 200)
+        is_err, thread = self.tool_result(
+            "read_thread", {"thread_id": data["thread_id"]},
+            token="mgr-secret")
+        self.assertFalse(is_err)
+        self.assertEqual(thread["messages"][0]["body"], "halo Nadia")
+        is_err, approvals = self.tool_result("list_approvals",
+                                             token="mgr-secret")
+        self.assertFalse(is_err)
+        self.assertEqual(approvals["approvals"], [])
+
+    def test_bos_decide_via_mcp(self):
+        from core import approvals as appr
+        aid = appr.create(self.app.conn, "uang", "Beli domain",
+                          "Rp150rb", "perlu", "marketing")
+        is_err, out = self.tool_result("decide_approval", {
+            "approval_id": aid, "decision": "approved"},
+            token="bos-secret")
+        self.assertFalse(is_err)
+        self.assertEqual(out["approval"]["status"], "approved")
+
+    def test_rest_profile_and_report(self):
+        code, data = self.call("GET", "/api/agents/marketing/profile",
+                               token="mgr-secret")
+        self.assertEqual(code, 200)
+        self.assertNotIn("memory", data)
+        is_err, out = self.tool_result("brief_agent", {
+            "division": "research", "title": "Uji REST"},
+            token="mgr-secret")
+        code, data = self.call(
+            "GET", f"/api/tasks/{out['task_id']}/report",
+            token="mgr-secret")
+        self.assertEqual(code, 200)
+        self.assertEqual(data["task"]["id"], out["task_id"])

@@ -113,6 +113,26 @@ def _require_division(app, division):
     return division
 
 
+def profile_view(app, division):
+    profile = profiles.load_profile(app.cfg["agents_dir"], division)
+    return {"division": division, "name": profile.name,
+            "identity": profile.identity[:4000],
+            "soul": profile.soul[:4000],
+            "skills": sorted(profile.skills),
+            "config": {k: profile.config.get(k) for k in
+                       ("active_v1", "heartbeat_hours")}}
+
+
+def task_report_view(app, task_id):
+    task = tasks.get(app.conn, task_id)
+    if task is None:
+        return None
+    related = [r for r in audit.recent(app.conn, 200)
+               if isinstance(r.get("detail"), dict)
+               and r["detail"].get("task") == task["id"]]
+    return {"task": task, "audit": related}
+
+
 def _dispatch(app, scope, name, args):
     conn = app.conn
     if name == "company_status":
@@ -131,13 +151,7 @@ def _dispatch(app, scope, name, args):
         return {"agents": app.agents_view()}
     if name == "agent_profile":
         division = _require_division(app, args.get("division"))
-        profile = profiles.load_profile(app.cfg["agents_dir"], division)
-        return {"division": division, "name": profile.name,
-                "identity": profile.identity[:4000],
-                "soul": profile.soul[:4000],
-                "skills": sorted(profile.skills),
-                "config": {k: profile.config.get(k) for k in
-                           ("active_v1", "heartbeat_hours")}}
+        return profile_view(app, division)
     if name == "brief_agent":
         division = _require_division(app, args.get("division"))
         title = str(args.get("title") or "").strip()
@@ -166,13 +180,10 @@ def _dispatch(app, scope, name, args):
         return {"tasks": tasks.list_tasks(
             conn, status=args.get("status"), owner=args.get("owner"))}
     if name == "task_report":
-        task = tasks.get(conn, args.get("task_id"))
-        if task is None:
+        report = task_report_view(app, args.get("task_id"))
+        if report is None:
             raise _ToolError(f"task {args.get('task_id')} tidak ada")
-        related = [r for r in audit.recent(conn, 200)
-                   if isinstance(r.get("detail"), dict)
-                   and r["detail"].get("task") == task["id"]]
-        return {"task": task, "audit": related}
+        return report
     if name == "list_approvals":
         return {"approvals": approvals.list_recent(conn)}
     if name == "decide_approval":
