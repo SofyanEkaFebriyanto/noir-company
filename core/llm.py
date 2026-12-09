@@ -1,4 +1,9 @@
-"""Antrian LLM global prioritas + klien lane OpenAI-compatible (9Router)."""
+"""Antrian LLM per lane prioritas + klien lane OpenAI-compatible.
+
+Tiap divisi boleh punya provider sendiri (config `lanes`); antrian
+terpisah per lane (kunci url+model) supaya 429/lambat satu provider
+tidak menyumbat divisi lain. Prioritas berlaku di dalam satu lane.
+"""
 import itertools
 import json
 import os
@@ -36,6 +41,10 @@ def call_lane(lane_cfg, messages, timeout=120):
     """Satu panggilan ke lane. mock:// untuk test/dev tanpa network."""
     url = lane_cfg.get("url", "mock://")
     if url == "mock://":
+        if lane_cfg.get("mock_delay"):
+            time.sleep(lane_cfg["mock_delay"])
+        if lane_cfg.get("mock_fail"):
+            raise LaneError("mock lane gagal", status=429)
         replies = lane_cfg.get("mock_replies") or []
         if replies:
             content = replies.pop(0)
@@ -81,78 +90,112 @@ def _parse_lane_body(raw, url):
         lane=url)
 
 
+def lane_for(cfg, division):
+    """Lane divisi dari config `lanes`, jatuh ke lane global `lane`."""
+    lanes = cfg.get("lanes") or {}
+    return lanes.get(division) or cfg.get("lane") or {"url": "mock://"}
+
+
+def _lane_key(lane_cfg):
+    return (lane_cfg.get("url", "mock://"), lane_cfg.get("model", ""))
+
+
 class LLMQueue:
-    """Satu worker, concurrency 1, prioritas kecil duluan.
+    """Router antrian per lane: satu worker per kunci (url, model).
 
     Retry per pengajuan maks max_attempts dengan backoff; lane cadangan
-    dicoba setelah lane utama gagal. Panggilan gagal tidak memotong
-    budget (pemotongan urusan pemanggil setelah sukses).
+    (fallback_urls di lane divisi) dicoba setelah lane utama gagal.
+    Worker dibuat malas saat submit pertama ke lane itu.
     """
 
-    def __init__(self, lane_cfg, conn, max_attempts=3, backoff=(2, 8, 30)):
-        self.lane_cfg = lane_cfg
+    def __init__(self, cfg, conn, max_attempts=3, backoff=(2, 8, 30)):
+        self.cfg = cfg
         self.conn = conn
         self.max_attempts = max_attempts
         self.backoff = list(backoff)
-        self._queue = queue.PriorityQueue()
+        self._lanes = {}  # key -> PriorityQueue
+        self._threads = {}
         self._counter = itertools.count()
-        self._thread = None
+        self._lock = threading.Lock()
+        self._started = False
         self._stopped = threading.Event()
 
-    def submit(self, priority, agent_id, messages):
+    def submit(self, priority, agent_id, messages, lane_cfg):
         future = Future()
-        self._queue.put((priority, next(self._counter),
-                         agent_id, messages, future))
+        key = _lane_key(lane_cfg)
+        with self._lock:
+            q = self._lanes.get(key)
+            if q is None:
+                q = queue.PriorityQueue()
+                self._lanes[key] = q
+                if self._started and not self._stopped.is_set():
+                    self._spawn(key, q)
+        q.put((priority, next(self._counter),
+               agent_id, messages, lane_cfg, future))
         return future
 
+    def _spawn(self, key, q):
+        t = threading.Thread(target=self._worker, args=(q,),
+                             name=f"llm-{key[1] or key[0]}", daemon=True)
+        self._threads[key] = t
+        t.start()
+
     def start(self):
-        if self._thread and self._thread.is_alive():
-            return
-        self._stopped.clear()
-        self._thread = threading.Thread(
-            target=self._worker, name="llm-queue", daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+            self._stopped.clear()
+            for key, q in self._lanes.items():
+                if key not in self._threads:
+                    self._spawn(key, q)
 
     def stop(self):
         self._stopped.set()
-        self._queue.put((99, next(self._counter), None, None, None))
-        if self._thread:
-            self._thread.join(timeout=5)
+        with self._lock:
+            queues = list(self._lanes.values())
+            threads = list(self._threads.values())
+        for q in queues:
+            q.put((99, next(self._counter), None, None, None, None))
+        for t in threads:
+            t.join(timeout=5)
 
     def pending(self):
-        return self._queue.qsize()
+        with self._lock:
+            return sum(q.qsize() for q in self._lanes.values())
 
-    def _worker(self):
+    def _worker(self, q):
         while not self._stopped.is_set():
-            item = self._queue.get()
-            _, _, agent_id, messages, future = item
+            _, _, agent_id, messages, lane_cfg, future = q.get()
             if agent_id is None:
                 break
             if future.cancelled():
                 audit.log(self.conn, agent_id, "llm_skipped",
                           {"reason": "dibatalkan penunggu"})
                 continue
-            self._run(agent_id, messages, future)
+            self._run(agent_id, messages, lane_cfg, future)
 
-    def _run(self, agent_id, messages, future):
-        urls = [self.lane_cfg.get("url", "mock://")] + \
-            list(self.lane_cfg.get("fallback_urls") or [])
+    def _run(self, agent_id, messages, lane_cfg, future):
+        urls = [lane_cfg.get("url", "mock://")] + \
+            list(lane_cfg.get("fallback_urls") or [])
         last_error = None
         for attempt in range(self.max_attempts):
             for url in urls:
-                cfg = dict(self.lane_cfg, url=url)
+                cfg = dict(lane_cfg, url=url)
                 started = time.time()
                 try:
                     result = call_lane(cfg, messages)
                 except LaneError as e:
                     last_error = e
                     audit.log(self.conn, agent_id, "llm_error",
-                              {"lane": url, "status": e.status,
+                              {"lane": url, "model": lane_cfg.get("model"),
+                               "status": e.status,
                                "attempt": attempt + 1,
                                "error": str(e)[:200]})
                     continue
                 audit.log(self.conn, agent_id, "llm_call",
                           {"lane": result.lane,
+                           "model": lane_cfg.get("model"),
                            "tokens_in": result.tokens_in,
                            "tokens_out": result.tokens_out,
                            "duration_s": round(time.time() - started, 2)})

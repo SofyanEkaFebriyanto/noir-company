@@ -10,13 +10,13 @@ class TestLLM(unittest.TestCase):
     def test_queue_priority(self):
         with tempfile.TemporaryDirectory() as d:
             conn = db.connect(os.path.join(d,"t.db")); db.init_schema(conn)
-            cfg = {"url":"mock://","model":"mock","mock_replies":["A","B"]}
-            q = llm.LLMQueue(cfg, conn, backoff=[0,0,0])
+            lane = {"url":"mock://","model":"mock","mock_replies":["A","B"]}
+            q = llm.LLMQueue({"lane":lane}, conn, backoff=[0,0,0])
             # submit sebelum start supaya urutan prioritas yang menentukan
             f_low  = q.submit(llm.PRIO_HEARTBEAT, "finance",
-                              [{"role":"user","content":"x"}])
+                              [{"role":"user","content":"x"}], lane)
             f_high = q.submit(llm.PRIO_BOS, "marketing",
-                              [{"role":"user","content":"x"}])
+                              [{"role":"user","content":"x"}], lane)
             q.start()
             try:
                 self.assertEqual(f_high.result(timeout=5).content, "A")
@@ -28,12 +28,12 @@ class TestLLM(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             conn = db.connect(os.path.join(d,"t.db")); db.init_schema(conn)
             # port 9 (discard) di localhost: koneksi ditolak, lane gagal
-            cfg = {"url":"http://127.0.0.1:9/v1","model":"x",
-                   "api_key_env":"","fallback_urls":[]}
-            q = llm.LLMQueue(cfg, conn, backoff=[0,0,0]); q.start()
+            lane = {"url":"http://127.0.0.1:9/v1","model":"x",
+                    "api_key_env":"","fallback_urls":[]}
+            q = llm.LLMQueue({"lane":lane}, conn, backoff=[0,0,0]); q.start()
             try:
                 f = q.submit(llm.PRIO_TASK, "marketing",
-                             [{"role":"user","content":"x"}])
+                             [{"role":"user","content":"x"}], lane)
                 with self.assertRaises(llm.LaneError):
                     f.result(timeout=10)
             finally:

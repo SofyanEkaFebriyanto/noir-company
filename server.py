@@ -24,7 +24,7 @@ class App:
         if os.path.exists(policy_path):
             with open(policy_path, encoding="utf-8") as f:
                 self.policy_text = f.read()
-        self.queue = llm.LLMQueue(cfg["lane"], self.conn)
+        self.queue = llm.LLMQueue(cfg, self.conn)
         self.scheduler = heartbeat.Scheduler(
             self.conn, cfg, self.queue, cfg["agents_dir"], self.policy_text)
         self.rate_limiter = auth.RateLimiter(
@@ -72,6 +72,8 @@ class App:
                 "active_v1": bool(profile.config.get("active_v1")),
                 "budget": budget.remaining(self.conn, division, bcfg),
                 "budget_cap": bcfg["llm_calls_per_agent_day"],
+                "lane_model": llm.lane_for(self.cfg, division).get(
+                    "model", ""),
             })
         return out
 

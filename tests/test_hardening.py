@@ -56,11 +56,11 @@ class TestQueueCancel(unittest.TestCase):
             conn = db.connect(os.path.join(d, "t.db")); db.init_schema(conn)
             lane = {"url": "mock://", "model": "mock",
                     "mock_replies": ["A", "B"]}
-            q = llm.LLMQueue(lane, conn, backoff=[0, 0, 0])
+            q = llm.LLMQueue({"lane": lane}, conn, backoff=[0, 0, 0])
             f1 = q.submit(llm.PRIO_TASK, "marketing",
-                          [{"role": "user", "content": "x"}])
+                          [{"role": "user", "content": "x"}], lane)
             f2 = q.submit(llm.PRIO_TASK, "finance",
-                          [{"role": "user", "content": "x"}])
+                          [{"role": "user", "content": "x"}], lane)
             self.assertTrue(f1.cancel())
             q.start()
             try:
@@ -105,7 +105,7 @@ class TestAgentGuards(unittest.TestCase):
                     '{"action":"send_message","to":"research",'
                     f'"thread_id":{foreign},"body":"nyuntik"}}',
                     '{"action":"sleep"}']
-                sched.queue.lane_cfg["mock_replies"] = replies
+                sched.cfg["lane"]["mock_replies"] = replies
                 sched.run_wake("marketing", "test")
                 self.assertEqual(bus.thread_messages(conn, foreign), [])
             finally:
@@ -117,7 +117,7 @@ class TestAgentGuards(unittest.TestCase):
             try:
                 t = bus.create_thread(conn, "bos", "brief", ["marketing"])
                 bus.send_message(conn, t, "bos", "marketing", "chat", "halo")
-                sched.queue.lane_cfg["mock_replies"] = [
+                sched.cfg["lane"]["mock_replies"] = [
                     '{"action":"send_message","to":"bos",'
                     f'"thread_id":{t},"body":"siap Bos"}}',
                     '{"action":"sleep"}']

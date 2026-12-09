@@ -15,8 +15,8 @@ def make_company(d, mock_replies):
                   open(os.path.join(agents,div,"agent.json"),"w"))
     conn = db.connect(os.path.join(d,"t.db")); db.init_schema(conn)
     cfg = db.load_config("/nonexistent")
-    lane = {"url":"mock://","model":"mock","mock_replies":mock_replies}
-    q = llm.LLMQueue(lane, conn, backoff=[0,0,0]); q.start()
+    cfg["lane"] = {"url":"mock://","model":"mock","mock_replies":mock_replies}
+    q = llm.LLMQueue(cfg, conn, backoff=[0,0,0]); q.start()
     sched = heartbeat.Scheduler(conn, cfg, q, agents, "POLICY TEST")
     return conn, q, sched
 
@@ -59,9 +59,9 @@ class TestHeartbeat(unittest.TestCase):
             conn, q, sched = make_company(d, [])
             # lane mati: ganti queue dengan lane tidak terjangkau
             q.stop()
-            bad = {"url":"http://127.0.0.1:9/v1","model":"x",
-                   "api_key_env":"","fallback_urls":[]}
-            q2 = llm.LLMQueue(bad, conn, backoff=[0,0,0]); q2.start()
+            sched.cfg["lane"] = {"url":"http://127.0.0.1:9/v1","model":"x",
+                                 "api_key_env":"","fallback_urls":[]}
+            q2 = llm.LLMQueue(sched.cfg, conn, backoff=[0,0,0]); q2.start()
             sched.queue = q2
             try:
                 out = sched.run_wake("marketing", "test")

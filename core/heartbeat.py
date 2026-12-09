@@ -241,7 +241,8 @@ class Scheduler:
             priority = (llm.PRIO_BOS if reason == "bos"
                         else llm.PRIO_TASK if inbox
                         else llm.PRIO_HEARTBEAT)
-            future = self.queue.submit(priority, division, messages)
+            future = self.queue.submit(priority, division, messages,
+                                       llm.lane_for(self.cfg, division))
             try:
                 # Batas tunggu di atas worst-case antrian satu panggilan
                 # (3 attempt x 120 dtk + backoff). Timeout bukan berarti
