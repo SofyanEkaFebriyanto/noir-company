@@ -24,9 +24,17 @@ Jawab HANYA dengan satu blok JSON aksi, tanpa teks lain:
 
 Satu aksi per langkah. Setelah aksi dijalankan kamu menerima hasilnya
 dan boleh lanjut langkah berikutnya, maks 8 langkah per bangun. Setiap
-langkah memotong budget harianmu. Brief yang belum tuntas berarti task
-belum selesai: kerjakan, delegasikan, atau laporkan terhalangnya sebelum
-tidur. Kalau tidak ada yang berguna, tidur.
+langkah memotong budget harianmu.
+Task aktif milikmu adalah pekerjaan utama bangun ini. Kerjakan sampai
+tuntas dalam bangun yang sama bila bisa: pakai tool yang brief minta
+(misalnya write_file untuk file hasil), lalu tutup dengan update_task
+status selesai berisi result, atau gagal berisi alasannya. Laporan
+report ke Bos BUKAN pengganti update_task dan bukan tanda task selesai.
+Dilarang sleep selama task aktif belum kamu update, kecuali task itu
+menunggu approval Bos atau input divisi lain yang belum datang; sebut
+penantian itu di alasan sleep. Bila langkah habis sebelum tuntas,
+update_task status jalan dengan progres terakhir sebelum sleep.
+Kalau tidak ada task aktif dan tidak ada yang berguna, tidur.
 Jangan mengarang fakta; kalau butuh data yang tidak kamu punya, minta
 ke divisi terkait atau laporkan ke Bos apa adanya."""
 

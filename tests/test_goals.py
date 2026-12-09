@@ -54,3 +54,10 @@ class TestGoalsApi(McpBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTaskFollowThroughContext(unittest.TestCase):
+    def test_action_format_forbids_sleep_with_open_task(self):
+        from core.context import ACTION_FORMAT
+        self.assertIn("Dilarang sleep selama task aktif", ACTION_FORMAT)
+        self.assertIn("BUKAN pengganti update_task", ACTION_FORMAT)
