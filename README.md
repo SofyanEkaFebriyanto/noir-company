@@ -1,0 +1,12 @@
+# Noir Company
+
+Perusahaan AI pribadi Sofyan Eka Febriyanto: 18 kepala divisi sebagai
+agent nyata yang otonom, saling ngobrol, dan kerja nyata membantu semua
+task digital Sofyan. Bukan SaaS, bukan dijual.
+
+- Desain: `docs/superpowers/specs/2026-12-09-noir-company-design.md`
+- Plan Fase 0: `docs/superpowers/plans/2026-12-09-noir-company-fase-0-fondasi.md`
+
+Jalan: `python3 server.py` (config di `config.json`, rahasia produksi di
+`config.local.json` yang tidak di-commit). Test:
+`python3 -m unittest discover -s tests -v`.
