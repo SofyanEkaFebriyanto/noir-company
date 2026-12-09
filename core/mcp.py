@@ -1,0 +1,195 @@
+"""Endpoint MCP Noir Company: JSON-RPC 2.0 over HTTP, tanpa sesi.
+
+Tool memetakan ke jalur internal yang sama dengan REST. Scope token
+menentukan daftar tool: decide_approval hanya terdaftar untuk Bos,
+jadi manajer tidak bisa melewati gerbang approval lewat MCP.
+"""
+import json
+
+from core import approvals, audit, bus, llm, profiles, tasks
+
+PROTOCOL_VERSION = "2025-03-26"
+
+_TOOLS = [
+    ("company_status", "Ringkasan perusahaan: agent, budget, task "
+     "terbuka, approval menunggu.", {}),
+    ("list_agents", "Daftar kepala divisi beserta status dan budget.",
+     {}),
+    ("agent_profile", "Profil kepala divisi (identitas dan jiwa, "
+     "tanpa memory).",
+     {"division": {"type": "string"}}),
+    ("brief_agent", "Kirim task/brief ke kepala divisi dan "
+     "bangunkan dia.",
+     {"division": {"type": "string"}, "title": {"type": "string"},
+      "description": {"type": "string"}}),
+    ("read_thread", "Baca pesan satu thread.",
+     {"thread_id": {"type": "integer"}}),
+    ("list_tasks", "Daftar task, bisa difilter status dan owner.",
+     {"status": {"type": "string"}, "owner": {"type": "string"}}),
+    ("task_report", "Laporan satu task beserta audit terkait.",
+     {"task_id": {"type": "integer"}}),
+    ("list_approvals", "Antrian approval (baca saja).", {}),
+    ("decide_approval", "Setuju/tolak approval. Hanya Bos.",
+     {"approval_id": {"type": "integer"},
+      "decision": {"type": "string"}, "note": {"type": "string"}}),
+]
+_BOS_ONLY = {"decide_approval"}
+
+
+def tool_defs(scope):
+    return [{"name": name, "description": desc,
+             "inputSchema": {"type": "object", "properties": props}}
+            for name, desc, props in _TOOLS
+            if scope == "bos" or name not in _BOS_ONLY]
+
+
+def _error(req_id, code, message):
+    return {"jsonrpc": "2.0", "id": req_id,
+            "error": {"code": code, "message": message}}
+
+
+def _result(req_id, value):
+    return {"jsonrpc": "2.0", "id": req_id, "result": value}
+
+
+def _tool_text(value, is_error=False):
+    return {"content": [{"type": "text",
+                         "text": json.dumps(value, ensure_ascii=False)}],
+            "isError": is_error}
+
+
+def handle(app, scope, payload):
+    if not isinstance(payload, dict) or \
+            payload.get("jsonrpc") != "2.0" or \
+            not isinstance(payload.get("method"), str):
+        return _error(None, -32600, "Invalid Request")
+    req_id = payload.get("id")
+    method = payload["method"]
+    params = payload.get("params") or {}
+    if not isinstance(params, dict):
+        return _error(req_id, -32602, "params harus objek")
+    if method == "initialize":
+        return _result(req_id, {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "noir-company", "version": "3.0"}})
+    if method == "notifications/initialized":
+        return None
+    if method == "ping":
+        return _result(req_id, {})
+    if method == "tools/list":
+        return _result(req_id, {"tools": tool_defs(scope)})
+    if method == "tools/call":
+        return _call(app, scope, req_id, params)
+    return _error(req_id, -32601, f"Method tidak dikenal: {method}")
+
+
+def _call(app, scope, req_id, params):
+    name = params.get("name")
+    args = params.get("arguments") or {}
+    if not isinstance(args, dict):
+        return _error(req_id, -32602, "arguments harus objek")
+    known = {t["name"] for t in tool_defs(scope)}
+    if name not in known:
+        return _result(req_id, _tool_text(
+            {"error": f"tool {name!r} tidak tersedia untuk scope "
+                      f"{scope}"}, is_error=True))
+    audit.log(app.conn, scope, "mcp_call", {"tool": name})
+    try:
+        value = _dispatch(app, scope, name, args)
+    except _ToolError as e:
+        return _result(req_id, _tool_text({"error": str(e)},
+                                          is_error=True))
+    return _result(req_id, _tool_text(value))
+
+
+class _ToolError(Exception):
+    pass
+
+
+def _require_division(app, division):
+    if division not in profiles.list_divisions(app.cfg["agents_dir"]):
+        raise _ToolError(f"divisi {division!r} tidak ada")
+    return division
+
+
+def _dispatch(app, scope, name, args):
+    conn = app.conn
+    if name == "company_status":
+        view = app.status_view()
+        if scope != "bos":
+            view["exec_active"] = []
+        open_tasks = [t for t in tasks.list_tasks(conn)
+                      if t["status"] not in ("selesai", "gagal")]
+        pending = [a for a in approvals.list_recent(conn)
+                   if a["status"] == "pending"]
+        view["open_tasks"] = len(open_tasks)
+        view["pending_approvals"] = len(pending)
+        view["scope"] = scope
+        return view
+    if name == "list_agents":
+        return {"agents": app.agents_view()}
+    if name == "agent_profile":
+        division = _require_division(app, args.get("division"))
+        profile = profiles.load_profile(app.cfg["agents_dir"], division)
+        return {"division": division, "name": profile.name,
+                "identity": profile.identity[:4000],
+                "soul": profile.soul[:4000],
+                "skills": sorted(profile.skills),
+                "config": {k: profile.config.get(k) for k in
+                           ("active_v1", "heartbeat_hours")}}
+    if name == "brief_agent":
+        division = _require_division(app, args.get("division"))
+        title = str(args.get("title") or "").strip()
+        if not title:
+            raise _ToolError("title wajib diisi")
+        try:
+            task_id = tasks.create(
+                conn, title, str(args.get("description") or ""),
+                division, scope, cfg=app.cfg.get("tasks"))
+        except tasks.TaskRejected as e:
+            raise _ToolError(str(e))
+        audit.log(conn, scope, "create_task",
+                  {"task": task_id, "owner": division, "via": "mcp"})
+        app.scheduler.wake(
+            division, "task baru",
+            priority=llm.PRIO_BOS if scope == "bos" else llm.PRIO_TASK)
+        return {"task_id": task_id, "owner": division}
+    if name == "read_thread":
+        thread_id = args.get("thread_id")
+        participants = bus.thread_participants(conn, thread_id)
+        if not participants:
+            raise _ToolError(f"thread {thread_id} tidak ada")
+        return {"thread_id": thread_id, "participants": participants,
+                "messages": bus.thread_messages(conn, thread_id)}
+    if name == "list_tasks":
+        return {"tasks": tasks.list_tasks(
+            conn, status=args.get("status"), owner=args.get("owner"))}
+    if name == "task_report":
+        task = tasks.get(conn, args.get("task_id"))
+        if task is None:
+            raise _ToolError(f"task {args.get('task_id')} tidak ada")
+        related = [r for r in audit.recent(conn, 200)
+                   if isinstance(r.get("detail"), dict)
+                   and r["detail"].get("task") == task["id"]]
+        return {"task": task, "audit": related}
+    if name == "list_approvals":
+        return {"approvals": approvals.list_recent(conn)}
+    if name == "decide_approval":
+        # scope bos sudah dijamin daftar tool; cek ulang sebagai pagar
+        if scope != "bos":
+            raise _ToolError("hanya Bos yang bisa memutuskan approval")
+        try:
+            approval = approvals.decide(
+                conn, int(args.get("approval_id")),
+                str(args.get("decision") or ""), "bos",
+                note=str(args.get("note") or ""))
+        except (approvals.ApprovalClosed,
+                approvals.ApprovalRejected, TypeError, ValueError) as e:
+            raise _ToolError(str(e))
+        audit.log(conn, "bos", "decide_approval",
+                  {"approval": approval["id"],
+                   "decision": approval["status"], "via": "mcp"})
+        app.scheduler.on_approval_decided(approval)
+        return {"approval": approval}
+    raise _ToolError(f"tool {name!r} belum diimplementasikan")

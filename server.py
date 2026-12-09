@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from core import (approvals, audit, auth, budget, bus, db, executor,
-                  heartbeat, llm, profiles, tasks)
+                  heartbeat, llm, mcp, profiles, tasks)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -258,6 +258,8 @@ def make_handler(app):
 
         def _post(self):
             path = urlparse(self.path).path.rstrip("/") or "/"
+            if path == "/mcp":
+                return self._post_mcp()
             body = self._body()
             if body is None:
                 return self._send(413, {"error": "body terlalu besar"})
@@ -363,6 +365,26 @@ def make_handler(app):
                 return self._send(200, {"ok": True, "agent": division,
                                         "verb": verb})
             return self._send(404, {"error": "tidak ditemukan"})
+
+        def _post_mcp(self):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > self.MAX_BODY:
+                return self._send(413, {"error": "body terlalu besar"})
+            raw = self.rfile.read(length) if length else b"{}"
+            scope = self._guard({"bos", "manajer"})
+            if scope is None:
+                return
+            try:
+                payload = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                payload = None
+            response = mcp.handle(app, scope, payload)
+            if response is None:
+                return self._send(202, {})
+            return self._send(200, response)
 
         def _post_message(self, path, scope, body):
             sender = scope
