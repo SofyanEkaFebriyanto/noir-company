@@ -86,6 +86,10 @@ DEFAULT_CONFIG = {
               "write_roots": ["work"], "fetch_enabled": True},
     "approvals": {"expiry_hours": 24},
     "digest": {"hour_wib": 7, "minute_wib": 5},
+    "exec": {"enabled": True, "timeout_s": 60,
+             "allowlist": ["python3", "node", "git", "ls", "cat",
+                           "head", "tail", "wc", "grep", "find"]},
+    "project_roots": [],
     "deny_paths": [
         "*credentials*", "*.env*", "*secret*", "*token*",
         "~/.ssh/", "config.local.json",
