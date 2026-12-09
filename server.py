@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Noir Company server: HTTP API + UI statis + scheduler + antrian LLM."""
+import json
+import mimetypes
+import os
+import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+from core import audit, auth, budget, bus, db, heartbeat, llm, profiles
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+class App:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.conn = db.connect(cfg["db_path"])
+        db.init_schema(self.conn)
+        policy_path = cfg.get("policy_path", "POLICY.md")
+        if not os.path.isabs(policy_path):
+            policy_path = os.path.join(ROOT, policy_path)
+        self.policy_text = ""
+        if os.path.exists(policy_path):
+            with open(policy_path, encoding="utf-8") as f:
+                self.policy_text = f.read()
+        self.queue = llm.LLMQueue(cfg["lane"], self.conn)
+        self.scheduler = heartbeat.Scheduler(
+            self.conn, cfg, self.queue, cfg["agents_dir"], self.policy_text)
+        self.rate_limiter = auth.RateLimiter(
+            cfg["auth"].get("rate_limit_per_minute", 120))
+        for division in profiles.list_divisions(cfg["agents_dir"]):
+            self.scheduler._ensure_agent_row(division)
+
+    def start(self):
+        self.queue.start()
+        self.scheduler.start()
+
+    def stop(self):
+        self.scheduler.stop()
+        self.queue.stop()
+
+    # ---------- data untuk API ----------
+
+    def agents_view(self):
+        out = []
+        for division in profiles.list_divisions(self.cfg["agents_dir"]):
+            profile = profiles.load_profile(self.cfg["agents_dir"], division)
+            bcfg = self.scheduler._budget_cfg(profile)
+            out.append({
+                "id": division,
+                "division": division,
+                "name": profile.name,
+                "status": self.scheduler.agent_status(division),
+                "active_v1": bool(profile.config.get("active_v1")),
+                "budget": budget.remaining(self.conn, division, bcfg),
+                "budget_cap": bcfg["llm_calls_per_agent_day"],
+            })
+        return out
+
+    def status_view(self):
+        threads = bus.list_threads(self.conn, limit=100)
+        return {
+            "ok": True,
+            "kill_switch": self.scheduler.kill_switch_on(),
+            "queue_pending": self.queue.pending(),
+            "agents": self.agents_view(),
+            "open_threads": sum(1 for t in threads
+                                if t["status"] == "open"),
+        }
+
+
+def build_app(cfg):
+    """Bangun app + HTTP server (belum serve). Untuk test dan main."""
+    app = App(cfg)
+    app.start()
+    httpd = ThreadingHTTPServer(
+        (cfg.get("host", "127.0.0.1"), cfg.get("port", 8096)),
+        make_handler(app))
+    return app, httpd
+
+
+def make_handler(app):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        # ---------- util ----------
+
+        def _send(self, code, obj):
+            body = json.dumps(obj, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if not length:
+                return {}
+            try:
+                return json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                return {}
+
+        def _scope(self):
+            return auth.check(app.cfg, self.headers.get("Authorization"))
+
+        def _guard(self, scopes):
+            """Return scope bila lolos; kirim error dan return None bila tidak."""
+            scope = self._scope()
+            if scope is None:
+                self._send(401, {"error": "token tidak valid"})
+                return None
+            key = f"{self.client_address[0]}:{scope}"
+            if not app.rate_limiter.allow(key):
+                self._send(429, {"error": "rate limit"})
+                return None
+            if scope not in scopes:
+                self._send(403, {"error": f"scope {scope} tidak boleh"})
+                return None
+            return scope
+
+        # ---------- routing ----------
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            if path == "/api/health":
+                return self._send(200, {
+                    "ok": True,
+                    "agents": len(profiles.list_divisions(
+                        app.cfg["agents_dir"])),
+                    "queue_pending": app.queue.pending()})
+            if path == "/" or path.startswith("/static/"):
+                return self._serve_static(path)
+            scope = self._guard({"bos", "manajer"})
+            if scope is None:
+                return
+            if path == "/api/status":
+                return self._send(200, app.status_view())
+            if path == "/api/agents":
+                return self._send(200, {"agents": app.agents_view()})
+            if path == "/api/threads":
+                return self._send(200, {"threads": bus.list_threads(app.conn)})
+            m = re.fullmatch(r"/api/threads/(\d+)", path)
+            if m:
+                thread_id = int(m.group(1))
+                return self._send(200, {
+                    "thread_id": thread_id,
+                    "participants": bus.thread_participants(
+                        app.conn, thread_id),
+                    "messages": bus.thread_messages(app.conn, thread_id)})
+            if path == "/api/audit":
+                n = int(parse_qs(parsed.query).get("n", ["50"])[0])
+                return self._send(200, {"audit": audit.recent(app.conn, n)})
+            return self._send(404, {"error": "tidak ditemukan"})
+
+        def do_POST(self):
+            path = urlparse(self.path).path.rstrip("/") or "/"
+            body = self._body()
+            if path in ("/api/threads",) or \
+                    re.fullmatch(r"/api/threads/\d+/message", path):
+                scope = self._guard({"bos", "manajer"})
+                if scope is None:
+                    return
+                return self._post_message(path, scope, body)
+            scope = self._guard({"bos"})
+            if scope is None:
+                return
+            if path == "/api/kill-switch":
+                if body.get("on"):
+                    app.scheduler.kill(None)
+                else:
+                    app.scheduler.revive(None)
+                return self._send(200, {
+                    "kill_switch": app.scheduler.kill_switch_on()})
+            m = re.fullmatch(r"/api/agents/([\w-]+)/(wake|kill|revive|topup)",
+                             path)
+            if m:
+                division, verb = m.group(1), m.group(2)
+                if division not in profiles.list_divisions(
+                        app.cfg["agents_dir"]):
+                    return self._send(404, {"error": "divisi tidak ada"})
+                if verb == "wake":
+                    app.scheduler.wake(division, "bos",
+                                       priority=llm.PRIO_BOS)
+                elif verb == "kill":
+                    app.scheduler.kill(division)
+                elif verb == "revive":
+                    app.scheduler.revive(division)
+                elif verb == "topup":
+                    budget.top_up(app.conn, division,
+                                  int(body.get("extra_llm", 10)))
+                    audit.log(app.conn, "bos", "top_up",
+                              {"agent": division,
+                               "extra": int(body.get("extra_llm", 10))})
+                return self._send(200, {"ok": True, "agent": division,
+                                        "verb": verb})
+            return self._send(404, {"error": "tidak ditemukan"})
+
+        def _post_message(self, path, scope, body):
+            sender = scope
+            priority = llm.PRIO_BOS if scope == "bos" else llm.PRIO_TASK
+            reason = "bos" if scope == "bos" else "brief manajer"
+            if path == "/api/threads":
+                to = body.get("to")
+                if to not in profiles.list_divisions(app.cfg["agents_dir"]):
+                    return self._send(400, {"error": "divisi tujuan tidak ada"})
+                thread_id = bus.create_thread(
+                    app.conn, sender, body.get("title", "Brief"),
+                    [to])
+                bus.send_message(app.conn, thread_id, sender, to, "chat",
+                                 body.get("body", ""))
+                app.scheduler.wake(to, reason, priority=priority)
+                return self._send(200, {"thread_id": thread_id})
+            thread_id = int(re.fullmatch(
+                r"/api/threads/(\d+)/message", path).group(1))
+            participants = bus.thread_participants(app.conn, thread_id)
+            if not participants:
+                return self._send(404, {"error": "thread tidak ada"})
+            for agent_id in participants:
+                bus.send_message(app.conn, thread_id, sender, agent_id,
+                                 "chat", body.get("body", ""))
+                app.scheduler.wake(agent_id, reason, priority=priority)
+            return self._send(200, {"thread_id": thread_id,
+                                    "notified": participants})
+
+        def _serve_static(self, path):
+            rel = "index.html" if path == "/" else path[len("/static/"):]
+            static_root = os.path.realpath(os.path.join(ROOT, "static"))
+            full = os.path.realpath(os.path.join(static_root, rel))
+            if not full.startswith(static_root + os.sep) or \
+                    not os.path.isfile(full):
+                return self._send(404, {"error": "tidak ditemukan"})
+            with open(full, "rb") as f:
+                data = f.read()
+            ctype = mimetypes.guess_type(full)[0] or "text/plain"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    return Handler
+
+
+def main():
+    cfg = db.load_config(os.path.join(ROOT, "config.json"))
+    if not os.path.isabs(cfg["db_path"]):
+        cfg["db_path"] = os.path.join(ROOT, cfg["db_path"])
+    if not os.path.isabs(cfg["agents_dir"]):
+        cfg["agents_dir"] = os.path.join(ROOT, cfg["agents_dir"])
+    app, httpd = build_app(cfg)
+    print(f"Noir Company jalan di {cfg.get('host')}:{cfg.get('port')}",
+          flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.stop()
+
+
+if __name__ == "__main__":
+    main()
