@@ -6,8 +6,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from core import actions as actions_mod
-from core import (approvals, audit, budget, bus, context, digest, llm,
-                  profiles, tasks, tools)
+from core import (approvals, audit, budget, bus, context, digest,
+                  executor, llm, profiles, tasks, tools)
 
 WIB = timezone(timedelta(hours=7), "WIB")
 MAX_MEMORY_FILE = 64 * 1024
@@ -73,10 +73,12 @@ class Scheduler:
                 "ON CONFLICT(key) DO UPDATE SET value='on'")
             self.conn.commit()
             audit.log(self.conn, "bos", "kill_switch", {"scope": "global"})
+            executor.kill_all()
         else:
             self._ensure_agent_row(division)
             self._set_status(division, "killed")
             audit.log(self.conn, "bos", "kill_agent", {"agent": division})
+            executor.kill_division(division)
 
     def revive(self, division=None):
         if division is None:

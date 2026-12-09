@@ -73,3 +73,32 @@ class TestExecutor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKillSwitchStopsExec(unittest.TestCase):
+    def test_scheduler_kill_stops_running_command(self):
+        from tests.test_heartbeat import make_company
+        with tempfile.TemporaryDirectory() as d:
+            conn, q, sched = make_company(d, [])
+            try:
+                result = {}
+
+                def run_sleep():
+                    result["out"] = executor.run(
+                        [sys.executable, "-c",
+                         "import time; time.sleep(30)"],
+                        cwd=d, timeout_s=30, division="marketing")
+
+                t = threading.Thread(target=run_sleep)
+                t.start()
+                deadline = time.time() + 5
+                while not executor.active("marketing") \
+                        and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(len(executor.active("marketing")), 1)
+                sched.kill("marketing")
+                t.join(timeout=10)
+                self.assertFalse(t.is_alive())
+                self.assertEqual(executor.active("marketing"), [])
+            finally:
+                q.stop()

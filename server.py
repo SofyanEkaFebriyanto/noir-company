@@ -7,8 +7,8 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from core import (approvals, audit, auth, budget, bus, db, heartbeat,
-                  llm, profiles, tasks)
+from core import (approvals, audit, auth, budget, bus, db, executor,
+                  heartbeat, llm, profiles, tasks)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -88,6 +88,9 @@ class App:
             "queue_pending": self.queue.pending(),
             "agents": self.agents_view(),
             "open_threads": row["c"],
+            "exec_active": executor.active(),
+            "exec_allowlist": (self.cfg.get("exec") or {}).get(
+                "allowlist") or [],
         }
 
 
