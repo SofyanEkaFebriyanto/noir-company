@@ -163,3 +163,46 @@ class TestMcpTools(McpBase):
             token="mgr-secret")
         self.assertEqual(code, 200)
         self.assertEqual(data["task"]["id"], out["task_id"])
+
+
+class TestMcpE2E(McpBase):
+    def test_manager_briefs_agent_works_bos_decides(self):
+        self.start([], lanes={"research": [
+            '{"action":"tool","name":"write_file","args":'
+            '{"path":"work/research/tren.md",'
+            '"content":"3 tren minggu ini"}}',
+            '{"action":"request_approval","kind":"kirim_keluar",'
+            '"title":"Kirim tren ke grup","detail":"ringkasan tren",'
+            '"recommendation":"faktual"}',
+            '{"action":"sleep","reason":"menunggu Bos"}',
+            '{"action":"sleep","reason":"sudah diputuskan"}',
+        ]}, cfg_extra=lambda cfg, tmp: (
+            cfg.__setitem__("company_root", tmp),
+            os.makedirs(os.path.join(tmp, "work", "research"),
+                        exist_ok=True)))
+        code, data = self.mcp("initialize", {}, token="mgr-secret")
+        self.assertEqual(code, 200)
+        is_err, out = self.tool_result("brief_agent", {
+            "division": "research", "title": "Riset tren e2e",
+            "description": "tulis tren lalu minta approval kirim"},
+            token="mgr-secret")
+        self.assertFalse(is_err)
+        task_id = out["task_id"]
+        ok = wait_until(lambda: self.tool_result(
+            "list_approvals", token="mgr-secret")[1]["approvals"])
+        self.assertTrue(ok, "approval tidak muncul")
+        approval = self.tool_result(
+            "list_approvals", token="mgr-secret")[1]["approvals"][0]
+        is_err, _ = self.tool_result("decide_approval", {
+            "approval_id": approval["id"], "decision": "approved"},
+            token="mgr-secret")
+        self.assertTrue(is_err)
+        is_err, decided = self.tool_result("decide_approval", {
+            "approval_id": approval["id"], "decision": "approved"},
+            token="bos-secret")
+        self.assertFalse(is_err)
+        self.assertEqual(decided["approval"]["status"], "approved")
+        is_err, report = self.tool_result(
+            "task_report", {"task_id": task_id}, token="mgr-secret")
+        self.assertFalse(is_err)
+        self.assertEqual(report["task"]["created_by"], "manajer")
