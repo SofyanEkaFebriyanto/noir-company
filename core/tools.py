@@ -8,6 +8,7 @@ Kegagalan dikembalikan sebagai string "Gagal: ..." untuk konteks agent.
 """
 import fnmatch
 import http.client
+from core import executor
 import ssl
 import json
 import time
@@ -20,6 +21,7 @@ import urllib.request
 
 READ_TOOLS = {"read_file", "list_dir", "search_text", "fetch_url"}
 WRITE_TOOLS = {"write_file", "append_file"}
+EXEC_TOOLS = {"run_command"}
 MAX_READ = 32 * 1024
 MAX_WRITE = 64 * 1024
 MAX_FETCH = 64 * 1024
@@ -222,6 +224,136 @@ def _fetch_url(cfg, division, args):
     return "Gagal: redirect terlalu banyak."
 
 
+_GIT_OK = {"status", "diff", "log", "show"}
+_FILE_CMDS = {"ls", "cat", "head", "tail", "wc", "grep", "find"}
+_WRITE_FLAGS = {"-o", "--output", "-i", "-delete", "-exec",
+                "-execdir", "--in-place"}
+
+
+def _exec_cwd(cfg, division, cwd_arg):
+    root = _root(cfg)
+    rel = cwd_arg or f"work/{division}"
+    candidate = os.path.realpath(os.path.join(root, str(rel)))
+    allowed = [os.path.realpath(os.path.join(root, "work", division)),
+               os.path.realpath(os.path.join(root, "work", "shared"))]
+    allowed += [os.path.realpath(p)
+                for p in cfg.get("project_roots") or []]
+    for base in allowed:
+        if candidate == base or candidate.startswith(base + os.sep):
+            return candidate
+    return None
+
+
+def _script_path_ok(cfg, division, path):
+    root = _root(cfg)
+    candidate = os.path.realpath(os.path.join(root, str(path)))
+    allowed = [os.path.realpath(os.path.join(root, "work", division)),
+               os.path.realpath(os.path.join(root, "work", "shared"))]
+    allowed += [os.path.realpath(p)
+                for p in cfg.get("project_roots") or []]
+    if _denied(cfg, candidate):
+        return False
+    return any(candidate.startswith(base + os.sep)
+               for base in allowed)
+
+
+def _validate_argv(cfg, division, argv):
+    """None bila sah, string alasan penolakan bila tidak."""
+    if not argv or not all(isinstance(a, str) for a in argv):
+        return "argv harus daftar string tidak kosong."
+    program = os.path.basename(argv[0])
+    allowlist = (cfg.get("exec") or {}).get("allowlist") or []
+    if program not in allowlist:
+        return (f"perintah {program!r} di luar allowlist Bos. Bila "
+                f"memang perlu, minta request_approval dengan kind "
+                f"sesuai dampaknya dan field command berisi argv "
+                f"persis ini, lalu jalankan ulang dengan approval_id "
+                f"setelah disetujui.")
+    args = argv[1:]
+    if program in ("python3", "node"):
+        if not args:
+            return f"{program} wajib menyebut path script."
+        if args[0] in ("-c", "-e", "--eval"):
+            return f"{program} {args[0]} ditolak: tulis script ke " \
+                   f"folder divisimu dulu."
+        if program == "python3" and args[:2] == ["-m", "unittest"]:
+            return None
+        if args[0].startswith("-"):
+            return f"flag {args[0]} tidak diizinkan untuk {program}."
+        if not _script_path_ok(cfg, division, args[0]):
+            return ("script harus berada di folder divisimu sendiri, "
+                    "work/shared/, atau folder proyek terdaftar.")
+        return None
+    if program == "git":
+        if not args or args[0] not in _GIT_OK:
+            return ("git hanya boleh subcommand baca: "
+                    + ", ".join(sorted(_GIT_OK)) + ".")
+        return None
+    if program in _FILE_CMDS:
+        for arg in args:
+            if arg in _WRITE_FLAGS or any(
+                    arg.startswith(f + "=") for f in _WRITE_FLAGS):
+                return f"flag {arg} bisa menulis, ditolak."
+            if arg.startswith("-"):
+                continue
+            if "/" in arg or arg in (".", ".."):
+                if _resolve(cfg, arg, cfg["tools"]["read_roots"]
+                            + [os.path.relpath(p, _root(cfg))
+                               for p in cfg.get("project_roots")
+                               or []]) is None:
+                    return (f"path {arg!r} di luar root baca atau "
+                            f"terlarang.")
+        return None
+    return f"perintah {program!r} belum punya aturan validasi."
+
+
+def _absolutize_argv(cfg, argv):
+    """Path relatif root perusahaan jadi absolut sebelum eksekusi,
+    karena cwd proses adalah folder divisi."""
+    root = _root(cfg)
+    out = []
+    for i, arg in enumerate(argv):
+        if i > 0 and "/" in arg and not arg.startswith("-") and \
+                not os.path.isabs(arg):
+            out.append(os.path.join(root, arg))
+        else:
+            out.append(arg)
+    return out
+
+
+def _run_command(cfg, division, args, conn=None):
+    exec_cfg = cfg.get("exec") or {}
+    if not exec_cfg.get("enabled"):
+        return "Gagal: eksekusi dimatikan Bos."
+    argv = args.get("argv") or []
+    cwd = _exec_cwd(cfg, division, args.get("cwd"))
+    if cwd is None:
+        return ("Gagal: cwd harus di folder divisimu, work/shared/, "
+                "atau folder proyek terdaftar.")
+    os.makedirs(cwd, exist_ok=True)
+    approval_id = args.get("approval_id")
+    if approval_id is not None:
+        from core import approvals
+        fingerprint = approvals.command_fingerprint(
+            argv, os.path.relpath(cwd, _root(cfg)))
+        try:
+            approvals.consume(conn, approval_id, division, fingerprint)
+        except Exception as e:
+            return f"Gagal approval perintah: {e}"
+    else:
+        problem = _validate_argv(cfg, division, argv)
+        if problem:
+            return f"Gagal: {problem}"
+    argv = _absolutize_argv(cfg, argv)
+    result = executor.run(argv, cwd=cwd,
+                          timeout_s=exec_cfg.get("timeout_s", 60),
+                          division=division)
+    label = "timeout, proses dibunuh" if result["timed_out"] else \
+        f"exit {result['exit_code']}"
+    body = (result["stdout"] + result["stderr"]).strip()
+    return f"Perintah selesai ({label}, {result['duration_s']}d):\n{body}"
+
+
 def _write_target(cfg, division, path):
     """Path tulis sah: di write root, subfolder divisi sendiri/shared."""
     root = _root(cfg)
@@ -308,6 +440,7 @@ _HANDLERS = {
     "fetch_url": _fetch_url,
     "write_file": _write_file,
     "append_file": _append_file,
+    "run_command": _run_command,
 }
 
 
@@ -319,7 +452,7 @@ def run_tool(cfg, division, name, args, conn=None):
                 f"Untuk langkah uang/kirim keluar/hapus/data pelanggan, "
                 f"pakai request_approval.")
     try:
-        if name in WRITE_TOOLS:
+        if name in WRITE_TOOLS or name in EXEC_TOOLS:
             return handler(cfg, division, args or {}, conn=conn)
         return handler(cfg, division, args or {})
     except Exception as e:

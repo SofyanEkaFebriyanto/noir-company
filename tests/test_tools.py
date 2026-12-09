@@ -254,3 +254,67 @@ class TestAgentToolAction(unittest.TestCase):
                                     for r in rows))
             finally:
                 q.stop()
+
+
+class TestRunCommand(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        os.makedirs(os.path.join(self.root, "work", "engineering"))
+        os.makedirs(os.path.join(self.root, "work", "finance"))
+        open(os.path.join(self.root, "work", "engineering", "hitung.py"),
+             "w").write("print('hasil', 6 * 7)\n")
+        open(os.path.join(self.root, "work", "finance", "rahasia.py"),
+             "w").write("print('finance')\n")
+        open(os.path.join(self.root, "config.local.json"), "w").write("{}")
+        from core import db
+        self.conn = db.connect(os.path.join(self.root, "t.db"))
+        db.init_schema(self.conn)
+        self.cfg = make_cfg(self.root)
+        self.cfg["exec"] = {"enabled": True, "timeout_s": 10,
+                            "allowlist": ["python3", "node", "git",
+                                          "ls", "cat", "head", "tail",
+                                          "wc", "grep", "find"]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cmd(self, argv, division="engineering", **extra):
+        args = {"argv": argv}
+        args.update(extra)
+        return tools.run_tool(self.cfg, division, "run_command", args,
+                              conn=self.conn)
+
+    def test_script_in_own_folder_runs(self):
+        out = self.run_cmd(["python3", "work/engineering/hitung.py"])
+        self.assertIn("hasil 42", out)
+
+    def test_python_dash_c_rejected(self):
+        out = self.run_cmd(["python3", "-c", "print(1)"])
+        self.assertTrue(out.startswith("Gagal:"), out)
+
+    def test_script_in_other_division_rejected(self):
+        out = self.run_cmd(["python3", "work/finance/rahasia.py"])
+        self.assertTrue(out.startswith("Gagal:"), out)
+
+    def test_cat_outside_root_rejected(self):
+        out = self.run_cmd(["cat", "work/../config.local.json"])
+        self.assertTrue(out.startswith("Gagal:"), out)
+
+    def test_git_push_rejected(self):
+        out = self.run_cmd(["git", "push"])
+        self.assertTrue(out.startswith("Gagal:"), out)
+
+    def test_outside_allowlist_asks_approval(self):
+        out = self.run_cmd(["rm", "work/engineering/hitung.py"])
+        self.assertTrue(out.startswith("Gagal:"), out)
+        self.assertIn("request_approval", out)
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.root, "work", "engineering", "hitung.py")))
+
+    def test_shell_metacharacters_are_text(self):
+        out = self.run_cmd(["ls", "work/engineering; rm -rf /"])
+        # tanpa shell: argumen itu satu path tidak ada, bukan perintah
+        self.assertIn("exit 2", out)
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.root, "work", "engineering", "hitung.py")))
