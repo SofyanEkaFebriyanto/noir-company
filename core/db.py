@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS approvals(
   id INTEGER PRIMARY KEY, kind TEXT, title TEXT, detail TEXT,
   recommendation TEXT, agent TEXT, task_id INTEGER,
   status TEXT DEFAULT 'pending', created_at TEXT, expires_at TEXT,
-  decided_by TEXT, decided_at TEXT, decision_note TEXT);
+  decided_by TEXT, decided_at TEXT, decision_note TEXT,
+  command_fingerprint TEXT, consumed_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_approvals_status
   ON approvals(status, id);
 """
@@ -197,6 +198,13 @@ def connect(path):
 def init_schema(conn):
     """Buat skema bila belum ada. Idempoten. Mengembalikan versi skema."""
     conn.executescript(SCHEMA)
+    # migrasi kolom Fase 2 untuk DB Fase 0/1 yang sudah hidup
+    cols = {r["name"] for r in conn.execute(
+        "PRAGMA table_info(approvals)").fetchall()}
+    for col in ("command_fingerprint", "consumed_at"):
+        if col not in cols:
+            conn.execute(
+                f"ALTER TABLE approvals ADD COLUMN {col} TEXT")
     conn.execute(
         "INSERT INTO kv(key, value) VALUES('schema_version', ?) "
         "ON CONFLICT(key) DO NOTHING", (str(SCHEMA_VERSION),))

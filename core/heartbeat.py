@@ -458,7 +458,8 @@ class Scheduler:
                     action.params.get("recommendation", ""), division,
                     task_id=task_id,
                     expiry_hours=self.cfg.get("approvals", {}).get(
-                        "expiry_hours", 24))
+                        "expiry_hours", 24),
+                    command=action.params.get("command"))
             except approvals.ApprovalRejected as e:
                 return f"Gagal minta approval: {e}"
             audit.log(self.conn, division, "request_approval",

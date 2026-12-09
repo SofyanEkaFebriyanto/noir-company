@@ -81,3 +81,76 @@ class TestApprovalsApi(E2EBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCommandApprovalOnce(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        os.makedirs(os.path.join(self.root, "work", "engineering"))
+        self.target = os.path.join(self.root, "work", "engineering",
+                                   "sampah.txt")
+        open(self.target, "w").write("x")
+        self.conn = db.connect(os.path.join(self.root, "t.db"))
+        db.init_schema(self.conn)
+        self.cfg = {"tools": {"read_roots": ["work"],
+                              "write_roots": ["work"],
+                              "fetch_enabled": True},
+                    "deny_paths": ["*token*"],
+                    "company_root": self.root,
+                    "exec": {"enabled": True, "timeout_s": 10,
+                             "allowlist": ["ls"]}}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _approved_rm(self):
+        from core import approvals as appr
+        argv = ["rm", "work/engineering/sampah.txt"]
+        aid = appr.create(
+            self.conn, "hapus", "Hapus sampah.txt", "file uji",
+            "aman", "engineering",
+            command={"argv": argv, "cwd": "work/engineering"})
+        appr.decide(self.conn, aid, "approved", "bos")
+        return aid, argv
+
+    def test_approved_command_runs_once(self):
+        from core import tools
+        aid, argv = self._approved_rm()
+        out = tools.run_tool(
+            self.cfg, "engineering", "run_command",
+            {"argv": argv, "approval_id": aid}, conn=self.conn)
+        self.assertNotIn("Gagal", out)
+        self.assertFalse(os.path.exists(self.target))
+        open(self.target, "w").write("x")
+        out = tools.run_tool(
+            self.cfg, "engineering", "run_command",
+            {"argv": argv, "approval_id": aid}, conn=self.conn)
+        self.assertTrue(out.startswith("Gagal:"), out)
+        self.assertTrue(os.path.exists(self.target))
+
+    def test_other_division_and_changed_argv_rejected(self):
+        from core import tools
+        aid, argv = self._approved_rm()
+        out = tools.run_tool(
+            self.cfg, "finance", "run_command",
+            {"argv": argv, "approval_id": aid}, conn=self.conn)
+        self.assertTrue(out.startswith("Gagal:"), out)
+        out = tools.run_tool(
+            self.cfg, "engineering", "run_command",
+            {"argv": ["rm", "work/engineering/lain.txt"],
+             "approval_id": aid}, conn=self.conn)
+        self.assertTrue(out.startswith("Gagal:"), out)
+        self.assertTrue(os.path.exists(self.target))
+
+    def test_pending_approval_rejected(self):
+        from core import approvals as appr, tools
+        argv = ["rm", "work/engineering/sampah.txt"]
+        aid = appr.create(
+            self.conn, "hapus", "Hapus", "x", "y", "engineering",
+            command={"argv": argv, "cwd": "work/engineering"})
+        out = tools.run_tool(
+            self.cfg, "engineering", "run_command",
+            {"argv": argv, "approval_id": aid}, conn=self.conn)
+        self.assertTrue(out.startswith("Gagal:"), out)
+        self.assertTrue(os.path.exists(self.target))

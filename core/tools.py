@@ -339,7 +339,7 @@ def _run_command(cfg, division, args, conn=None):
         try:
             approvals.consume(conn, approval_id, division, fingerprint)
         except Exception as e:
-            return f"Gagal approval perintah: {e}"
+            return f"Gagal: approval perintah {e}"
     else:
         problem = _validate_argv(cfg, division, argv)
         if problem:

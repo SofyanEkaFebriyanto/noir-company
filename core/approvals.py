@@ -2,6 +2,8 @@
 data_pelanggan. Keputusan hanya Bos (ditegakkan di API); modul ini
 menegakkan status sekali putus dan kedaluwarsa 24 jam.
 """
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 
 KINDS = {"uang", "kirim_keluar", "hapus", "data_pelanggan"}
@@ -19,21 +21,33 @@ def _now(now=None):
     return now or datetime.now(timezone.utc)
 
 
+def command_fingerprint(argv, cwd):
+    payload = json.dumps({"argv": [str(a) for a in argv],
+                          "cwd": str(cwd)}, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def create(conn, kind, title, detail, recommendation, agent,
-           task_id=None, expiry_hours=24, now=None):
+           task_id=None, expiry_hours=24, now=None, command=None):
     if kind not in KINDS:
         raise ApprovalRejected(
             f"kind {kind!r} tidak dikenal; yang terkunci: "
             f"{', '.join(sorted(KINDS))}")
     created = _now(now)
+    fingerprint = None
+    if command:
+        fingerprint = command_fingerprint(
+            command.get("argv") or [], command.get("cwd") or "")
     cur = conn.execute(
         "INSERT INTO approvals(kind, title, detail, recommendation, "
-        "agent, task_id, status, created_at, expires_at) "
-        "VALUES(?,?,?,?,?,?, 'pending', ?, ?)",
+        "agent, task_id, status, created_at, expires_at, "
+        "command_fingerprint) "
+        "VALUES(?,?,?,?,?,?, 'pending', ?, ?, ?)",
         (kind, str(title)[:200], str(detail or "")[:4000],
          str(recommendation or "")[:1000], agent, task_id,
          created.isoformat(),
-         (created + timedelta(hours=expiry_hours)).isoformat()))
+         (created + timedelta(hours=expiry_hours)).isoformat(),
+         fingerprint))
     conn.commit()
     return cur.lastrowid
 
@@ -103,6 +117,44 @@ def expire_due(conn, now=None):
                                 "decided_at": moment.isoformat()})
         conn.commit()
         return expired
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def consume(conn, approval_id, agent, fingerprint, now=None):
+    """Konsumsi approval perintah sekali pakai, atomik.
+
+    Hanya approval approved milik agent itu, sidik perintah sama,
+    belum pernah dikonsumsi, dan belum kedaluwarsa.
+    """
+    moment = _now(now)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = get(conn, approval_id)
+        if row is None:
+            raise ApprovalRejected(f"approval {approval_id} tidak ada")
+        if row["status"] != "approved":
+            raise ApprovalRejected(
+                f"approval berstatus {row['status']}, bukan approved")
+        if row["agent"] != agent:
+            raise ApprovalRejected("approval milik divisi lain")
+        if not row.get("command_fingerprint") or \
+                row["command_fingerprint"] != fingerprint:
+            raise ApprovalRejected(
+                "perintah tidak sama persis dengan yang disetujui")
+        if row.get("consumed_at"):
+            raise ApprovalRejected("approval perintah sudah dipakai")
+        if row["expires_at"] < moment.isoformat():
+            raise ApprovalRejected("approval sudah kedaluwarsa")
+        cur = conn.execute(
+            "UPDATE approvals SET consumed_at=? WHERE id=? "
+            "AND consumed_at IS NULL",
+            (moment.isoformat(), approval_id))
+        if cur.rowcount != 1:
+            raise ApprovalRejected("approval perintah sudah dipakai")
+        conn.commit()
+        return get(conn, approval_id)
     except Exception:
         conn.rollback()
         raise
