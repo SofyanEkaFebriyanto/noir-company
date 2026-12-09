@@ -34,9 +34,14 @@ def wait_until(fn, timeout=10):
 
 
 class E2EBase(unittest.TestCase):
-    def start(self, replies):
+    def start(self, replies, lanes=None):
         self.tmp = tempfile.TemporaryDirectory()
         self.cfg = make_cfg(self.tmp.name, replies)
+        if lanes:
+            self.cfg["lanes"] = {
+                div: {"url": "mock://", "model": f"mock-{div}",
+                      "mock_replies": list(r)}
+                for div, r in lanes.items()}
         self.app, self.httpd = server.build_app(self.cfg)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever,
@@ -62,14 +67,20 @@ class E2EBase(unittest.TestCase):
 
 class TestE2E(E2EBase):
     def test_brief_delegates_and_replies(self):
-        self.start([
-            '{"action":"send_message","to":"research","thread_id":null,'
-            '"title":"Tren minggu ini","body":"Sinta, tren AI apa minggu ini?"}',
-            '{"action":"sleep","reason":"sudah delegasi"}',
-            '{"action":"send_message","to":"marketing","thread_id":2,'
-            '"body":"Trennya agent otonom, Nadia."}',
-            '{"action":"sleep","reason":"sudah balas"}',
-        ])
+        # lane per divisi: urutan konsumsi mock deterministik walau
+        # wake pool paralel
+        self.start([], lanes={
+            "marketing": [
+                '{"action":"send_message","to":"research",'
+                '"thread_id":null,"title":"Tren minggu ini",'
+                '"body":"Sinta, tren AI apa minggu ini?"}',
+                '{"action":"sleep","reason":"sudah delegasi"}',
+                '{"action":"sleep","reason":"balasan diterima"}'],
+            "research": [
+                '{"action":"send_message","to":"marketing",'
+                '"thread_id":2,"body":"Trennya agent otonom, Nadia."}',
+                '{"action":"sleep","reason":"sudah balas"}'],
+        })
         code, data = self.call("POST", "/api/threads", body={
             "to": "marketing", "title": "Konten minggu ini",
             "body": "Nadia, siapkan ide konten. Minta data tren ke Sinta."})
