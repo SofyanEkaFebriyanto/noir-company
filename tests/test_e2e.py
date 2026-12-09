@@ -34,9 +34,11 @@ def wait_until(fn, timeout=10):
 
 
 class E2EBase(unittest.TestCase):
-    def start(self, replies, lanes=None):
+    def start(self, replies, lanes=None, cfg_extra=None):
         self.tmp = tempfile.TemporaryDirectory()
         self.cfg = make_cfg(self.tmp.name, replies)
+        if cfg_extra:
+            cfg_extra(self.cfg, self.tmp.name)
         if lanes:
             self.cfg["lanes"] = {
                 div: {"url": "mock://", "model": f"mock-{div}",
@@ -244,3 +246,65 @@ class TestFase1Flow(E2EBase):
             self.assertIn(expected, actions)
         self.assertEqual(tasks_mod.get(self.app.conn, 1)["status"],
                          "jalan")
+
+
+class TestE2EExec(E2EBase):
+    def test_script_run_and_approved_command_once(self):
+        def extra(cfg, tmp):
+            cfg["company_root"] = tmp
+            os.makedirs(os.path.join(tmp, "work", "research"))
+            open(os.path.join(tmp, "work", "research", "sampah.txt"),
+                 "w").write("x")
+        self.start([], lanes={"research": [
+            '{"action":"tool","name":"write_file","args":'
+            '{"path":"work/research/hitung.py",'
+            '"content":"print(6 * 7)\\n"}}',
+            '{"action":"tool","name":"run_command","args":'
+            '{"argv":["python3","work/research/hitung.py"]}}',
+            '{"action":"tool","name":"run_command","args":'
+            '{"argv":["rm","work/research/sampah.txt"]}}',
+            '{"action":"request_approval","kind":"hapus",'
+            '"title":"Hapus sampah.txt","detail":"file uji",'
+            '"recommendation":"aman",'
+            '"command":{"argv":["rm","work/research/sampah.txt"],'
+            '"cwd":"work/research"}}',
+            '{"action":"sleep","reason":"menunggu Bos"}',
+        ]}, cfg_extra=extra)
+        code, data = self.call("POST", "/api/tasks", body={
+            "title": "Uji eksekusi", "owner": "research",
+            "description": "tulis script, jalankan, bersihkan sampah"})
+        self.assertIn(code, (200, 201))
+        ok = wait_until(lambda: self.call(
+            "GET", "/api/approvals")[1]["approvals"])
+        self.assertTrue(ok, "approval tidak muncul")
+        approval = self.call("GET", "/api/approvals")[1]["approvals"][0]
+        self.assertIn("rm", approval["detail"])
+        # siapkan aksi setelah Bos menyetujui, dengan id nyata
+        replies = self.cfg["lanes"]["research"]["mock_replies"]
+        replies += [
+            json.dumps({"action": "tool", "name": "run_command",
+                        "args": {"argv": ["rm",
+                                          "work/research/sampah.txt"],
+                                 "approval_id": approval["id"]}}),
+            json.dumps({"action": "tool", "name": "run_command",
+                        "args": {"argv": ["rm",
+                                          "work/research/sampah.txt"],
+                                 "approval_id": approval["id"]}}),
+            '{"action":"sleep","reason":"beres"}',
+        ]
+        code, _ = self.call(
+            "POST", f"/api/approvals/{approval['id']}/decide",
+            body={"decision": "approved"})
+        self.assertEqual(code, 200)
+        target = os.path.join(self.tmp.name, "work", "research",
+                              "sampah.txt")
+        ok = wait_until(lambda: not os.path.exists(target))
+        self.assertTrue(ok, "perintah approved tidak jalan")
+        # pemakaian kedua ditolak: file dibuat lagi, tetap ada
+        open(target, "w").write("x")
+        time.sleep(1.5)
+        self.assertTrue(os.path.exists(target))
+        actions = [r for r in audit.recent(self.app.conn, 80)
+                   if r["action"] == "tool_call"]
+        tools_used = [r["detail"]["tool"] for r in actions]
+        self.assertIn("run_command", tools_used)
