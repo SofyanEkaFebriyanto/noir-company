@@ -32,6 +32,7 @@ class Scheduler:
         self._wakes = queue.PriorityQueue()
         self._counter = itertools.count()
         self._running = set()
+        self._queued = set()
         self._lock = threading.Lock()
         self._threads = []
         self._stopped = threading.Event()
@@ -93,9 +94,15 @@ class Scheduler:
     # ---------- wake ----------
 
     def wake(self, division, reason, priority=llm.PRIO_HEARTBEAT):
-        """Enqueue bangun. Agent killed tidak bisa dibangunkan agent lain;
-        hanya Bos (priority PRIO_BOS dari API) yang boleh memaksa, dan itu
-        pun run_wake tetap menolak selama status killed."""
+        """Enqueue bangun, dikoalesi: satu wake antre per divisi.
+
+        Brief yang masuk saat agent sedang jalan tidak hilang: setelah
+        loop selesai, sisa inbox belum terbaca memicu wake baru.
+        """
+        with self._lock:
+            if division in self._queued:
+                return
+            self._queued.add(division)
         self._wakes.put((priority, next(self._counter), division, reason))
 
     def start(self):
@@ -119,8 +126,9 @@ class Scheduler:
             if division is None:
                 break
             with self._lock:
+                self._queued.discard(division)
                 if division in self._running:
-                    continue  # sudah jalan; inbox terbaca di loop itu
+                    continue
                 self._running.add(division)
             try:
                 self.run_wake(division, reason)
@@ -130,6 +138,11 @@ class Scheduler:
             finally:
                 with self._lock:
                     self._running.discard(division)
+            if bus.inbox(self.conn, division) and \
+                    self.agent_status(division) != "killed" and \
+                    not self.kill_switch_on():
+                self.wake(division, "inbox tersisa",
+                          priority=llm.PRIO_TASK)
 
     def _routine_ticker(self):
         divisions = profiles.list_divisions(self.agents_dir)
@@ -155,6 +168,14 @@ class Scheduler:
         now = datetime.now(timezone.utc)
         quiet = is_quiet(now, self.cfg)
         for division in profiles.list_divisions(self.agents_dir):
+            try:
+                self._tick_one(division, now, quiet)
+            except Exception as e:
+                audit.log(self.conn, "system", "ticker_error",
+                          {"agent": division, "error": str(e)[:300]})
+
+    def _tick_one(self, division, now, quiet):
+        if True:
             profile = profiles.load_profile(self.agents_dir, division)
             interval_h = (self.cfg["heartbeat"]["quiet_hours"] if quiet
                           else profile.config.get(
@@ -207,6 +228,8 @@ class Scheduler:
                 stopped = "killed"
                 break
             bcfg = self._budget_cfg(profile)
+            reserve_day = budget.budget_day(
+                None, bcfg.get("reset_hour_wib", 7))
             if not budget.try_consume_llm(self.conn, division, bcfg):
                 stopped = "budget"
                 self._set_status(division, "budget_out")
@@ -220,9 +243,18 @@ class Scheduler:
                         else llm.PRIO_HEARTBEAT)
             future = self.queue.submit(priority, division, messages)
             try:
-                result = future.result(timeout=300)
+                # Batas tunggu di atas worst-case antrian satu panggilan
+                # (3 attempt x 120 dtk + backoff). Timeout bukan berarti
+                # panggilan berhenti; refund hanya bila future benar-benar
+                # dibatalkan sebelum worker menjalankannya.
+                result = future.result(timeout=600)
             except Exception as e:
-                budget.refund_llm(self.conn, division, bcfg)
+                if future.cancel() or future.cancelled():
+                    budget.refund_llm(self.conn, division, bcfg,
+                                      day=reserve_day)
+                elif isinstance(e, llm.LaneError):
+                    budget.refund_llm(self.conn, division, bcfg,
+                                      day=reserve_day)
                 audit.log(self.conn, division, "wake_lane_error",
                           {"error": str(e)[:300]})
                 stopped = "lane_error"
@@ -251,6 +283,10 @@ class Scheduler:
             if action.type == "sleep":
                 stopped = "sleep"
                 break
+            if self.kill_switch_on() or \
+                    self.agent_status(division) == "killed":
+                stopped = "killed"
+                break
             outcome = self._execute(division, profile, action)
             step_results.append(outcome)
         if self.agent_status(division) == "awake":
@@ -265,11 +301,21 @@ class Scheduler:
         bcfg = self._budget_cfg(profile)
         if action.type == "send_message":
             to = action.params["to"]
-            if to not in profiles.list_divisions(self.agents_dir):
-                return f"Gagal: divisi tujuan {to!r} tidak ada."
+            thread_id = action.params.get("thread_id")
+            divisions = profiles.list_divisions(self.agents_dir)
+            if thread_id is None and to not in divisions:
+                return (f"Gagal: tujuan {to!r} bukan divisi. Ke Bos "
+                        f"pakai aksi report.")
+            if thread_id is not None:
+                participants = bus.thread_participants(
+                    self.conn, thread_id)
+                if division not in participants:
+                    return (f"Gagal: kamu bukan peserta thread "
+                            f"{thread_id}. Buat thread baru bila perlu.")
+                if to not in divisions and to not in ("bos", "manajer"):
+                    return f"Gagal: tujuan {to!r} tidak dikenal."
             if not budget.try_consume_message(self.conn, division, bcfg):
                 return "Gagal: budget pesan hari ini habis."
-            thread_id = action.params.get("thread_id")
             try:
                 if thread_id is None:
                     thread_id = bus.create_thread(
@@ -280,12 +326,15 @@ class Scheduler:
                     action.params["body"],
                     max_turns=self.cfg["heartbeat"]["max_thread_turns"])
             except bus.ThreadClosed as e:
+                budget.refund_message(self.conn, division, bcfg)
                 return f"Gagal kirim: {e}. Thread ditutup, ringkas ke Bos bila penting."
-            if to != division:
+            if to in divisions and to != division:
                 self.wake(to, f"pesan dari {division}",
                           priority=llm.PRIO_TASK)
             return f"Pesan terkirim ke {to} di thread {thread_id}."
         if action.type == "report":
+            if not budget.try_consume_message(self.conn, division, bcfg):
+                return "Gagal: budget pesan hari ini habis, laporan ditahan."
             thread_id = self._report_thread(division)
             bus.send_message(
                 self.conn, thread_id, division, "bos", "report",

@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import sqlite3
+import threading
 
 SCHEMA_VERSION = 1
 
@@ -70,16 +71,97 @@ DEFAULT_CONFIG = {
 }
 
 
+class _CursorProxy:
+    """Kursor yang memegang lock koneksi saat fetch."""
+
+    def __init__(self, cursor, lock):
+        self._cursor = cursor
+        self._lock = lock
+
+    @property
+    def lastrowid(self):
+        return self._cursor.lastrowid
+
+    def fetchone(self):
+        with self._lock:
+            return self._cursor.fetchone()
+
+    def fetchall(self):
+        with self._lock:
+            return self._cursor.fetchall()
+
+    def __iter__(self):
+        with self._lock:
+            return iter(self._cursor.fetchall())
+
+
+class LockedConnection:
+    """Satu koneksi SQLite dipakai banyak thread dengan serialisasi penuh.
+
+    execute/commit/rollback diserialisasi RLock. Transaksi eksplisit
+    (BEGIN ...) memegang lock sampai commit/rollback, jadi transaksi
+    antar thread tidak saling menyela atau saling membatalkan.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+        self._lock = threading.RLock()
+        self._tx_owner = None
+
+    def execute(self, sql, params=()):
+        stripped = sql.strip().upper()
+        if stripped.startswith("BEGIN"):
+            self._lock.acquire()
+            self._tx_owner = threading.get_ident()
+            try:
+                return _CursorProxy(self._conn.execute(sql, params),
+                                    self._lock)
+            except Exception:
+                self._tx_owner = None
+                self._lock.release()
+                raise
+        with self._lock:
+            return _CursorProxy(self._conn.execute(sql, params), self._lock)
+
+    def executescript(self, script):
+        with self._lock:
+            return self._conn.executescript(script)
+
+    def commit(self):
+        if self._tx_owner == threading.get_ident():
+            try:
+                self._conn.commit()
+            finally:
+                self._tx_owner = None
+                self._lock.release()
+        else:
+            with self._lock:
+                self._conn.commit()
+
+    def rollback(self):
+        if self._tx_owner == threading.get_ident():
+            try:
+                self._conn.rollback()
+            finally:
+                self._tx_owner = None
+                self._lock.release()
+        else:
+            with self._lock:
+                self._conn.rollback()
+
+
 def connect(path):
-    """Buka koneksi SQLite: WAL, foreign_keys, row dict-like, thread-safe."""
+    """Buka koneksi SQLite: WAL, foreign_keys, row dict-like, terserialisasi."""
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.isolation_level = None  # transaksi eksplisit; autocommit selain itu
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=FULL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")
-    return conn
+    return LockedConnection(conn)
 
 
 def init_schema(conn):

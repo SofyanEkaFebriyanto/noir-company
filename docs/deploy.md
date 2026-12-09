@@ -30,7 +30,8 @@ kapan saja.
   company.noirstudio.web.id -> http://localhost:8096).
 - DNS: CNAME proxied `company` di zone noirstudio.web.id ke
   `47c008da-c1f3-487a-bdd4-33ff646b168d.cfargotunnel.com`.
-- Semua endpoint wajib token kecuali `GET /api/health`.
+- Semua endpoint API wajib token kecuali `GET /api/health`. Shell UI
+  statis (`/`, `/static/*`) publik tanpa data; token dicek di API.
 - Backup config tunnel sebelum perubahan ingress:
   `config-9router.yml.bak-20261209-company`.
 
@@ -38,9 +39,10 @@ kapan saja.
 
 1. Commit dan push dari VM.
 2. Salin ke STB:
-   `tar czf - --exclude=noir-company/.git --exclude=noir-company/.superpowers --exclude='*/__pycache__' --exclude=noir-company/data noir-company | ssh-stb.sh stb "tar xzf - -C ~"`
-   Hati-hati: ini menimpa `agents/*/MEMORY.md` hidup di STB dengan
-   versi repo. Kecualikan MEMORY.md bila memory agent sudah berisi.
+   `tar czf - --exclude=noir-company/.git --exclude=noir-company/.superpowers --exclude='*/__pycache__' --exclude=noir-company/data --exclude=noir-company/config.local.json --exclude='noir-company/agents/*/MEMORY.md' noir-company | ssh-stb.sh stb "tar xzf - -C ~"`
+   Pengecualian wajib: `config.local.json` (lane + hash token produksi)
+   dan `agents/*/MEMORY.md` (memory agent yang hidup) tidak boleh
+   tertimpa versi VM/repo.
 3. `systemctl --user restart noir-company.service` di STB, cek
    `curl http://127.0.0.1:8096/api/health`.
 

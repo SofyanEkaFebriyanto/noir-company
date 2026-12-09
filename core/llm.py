@@ -128,6 +128,10 @@ class LLMQueue:
             _, _, agent_id, messages, future = item
             if agent_id is None:
                 break
+            if future.cancelled():
+                audit.log(self.conn, agent_id, "llm_skipped",
+                          {"reason": "dibatalkan penunggu"})
+                continue
             self._run(agent_id, messages, future)
 
     def _run(self, agent_id, messages, future):

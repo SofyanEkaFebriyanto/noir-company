@@ -99,10 +99,24 @@ def top_up(conn, agent_id, extra_llm, now=None, reset_hour_wib=7):
     conn.commit()
 
 
-def refund_llm(conn, agent_id, cfg, now=None):
-    """Kembalikan 1 reservasi panggilan LLM (lane gagal, tidak terpakai)."""
-    day = budget_day(now, cfg.get("reset_hour_wib", 7))
+def refund_llm(conn, agent_id, cfg, now=None, day=None):
+    """Kembalikan 1 reservasi panggilan LLM (lane gagal, tidak terpakai).
+
+    day = hari budget saat reservasi dibuat, supaya refund yang menyeberang
+    batas 07:00 WIB tidak mengurangi hitungan hari baru.
+    """
+    if day is None:
+        day = budget_day(now, cfg.get("reset_hour_wib", 7))
     conn.execute(
         "UPDATE budget SET llm_calls=MAX(0, llm_calls-1) "
+        "WHERE agent_id=? AND day=?", (agent_id, day))
+    conn.commit()
+
+
+def refund_message(conn, agent_id, cfg, now=None):
+    """Kembalikan 1 jatah pesan (kirim gagal, misalnya thread tertutup)."""
+    day = budget_day(now, cfg.get("reset_hour_wib", 7))
+    conn.execute(
+        "UPDATE budget SET messages_sent=MAX(0, messages_sent-1) "
         "WHERE agent_id=? AND day=?", (agent_id, day))
     conn.commit()

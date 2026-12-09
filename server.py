@@ -31,10 +31,18 @@ class App:
             cfg["auth"].get("rate_limit_per_minute", 120))
         for division in profiles.list_divisions(cfg["agents_dir"]):
             self.scheduler._ensure_agent_row(division)
+        # Rekonsiliasi restart: status awake dari proses lama tidak nyata.
+        self.conn.execute(
+            "UPDATE agents SET status='sleeping' WHERE status='awake'")
+        self.conn.commit()
 
     def start(self):
         self.queue.start()
         self.scheduler.start()
+        for division in profiles.list_divisions(self.cfg["agents_dir"]):
+            if bus.inbox(self.conn, division):
+                self.scheduler.wake(division, "inbox dari sebelum restart",
+                                    priority=llm.PRIO_TASK)
 
     def stop(self):
         self.scheduler.stop()
@@ -45,7 +53,16 @@ class App:
     def agents_view(self):
         out = []
         for division in profiles.list_divisions(self.cfg["agents_dir"]):
-            profile = profiles.load_profile(self.cfg["agents_dir"], division)
+            try:
+                profile = profiles.load_profile(
+                    self.cfg["agents_dir"], division)
+            except Exception:
+                out.append({"id": division, "division": division,
+                            "name": division, "status": "profile_error",
+                            "active_v1": False,
+                            "budget": {"llm_calls": 0, "messages": 0},
+                            "budget_cap": 0})
+                continue
             bcfg = self.scheduler._budget_cfg(profile)
             out.append({
                 "id": division,
@@ -59,14 +76,15 @@ class App:
         return out
 
     def status_view(self):
-        threads = bus.list_threads(self.conn, limit=100)
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS c FROM threads WHERE status='open'"
+        ).fetchone()
         return {
             "ok": True,
             "kill_switch": self.scheduler.kill_switch_on(),
             "queue_pending": self.queue.pending(),
             "agents": self.agents_view(),
-            "open_threads": sum(1 for t in threads
-                                if t["status"] == "open"),
+            "open_threads": row["c"],
         }
 
 
@@ -83,6 +101,8 @@ def build_app(cfg):
 def make_handler(app):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 30
+        MAX_BODY = 64 * 1024
 
         def log_message(self, fmt, *args):
             pass
@@ -98,26 +118,39 @@ def make_handler(app):
             self.wfile.write(body)
 
         def _body(self):
-            length = int(self.headers.get("Content-Length") or 0)
+            # Cap sebelum baca dan sebelum auth: endpoint ini publik.
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > self.MAX_BODY:
+                return None
             if not length:
                 return {}
             try:
-                return json.loads(self.rfile.read(length) or b"{}")
+                data = json.loads(self.rfile.read(length) or b"{}")
             except json.JSONDecodeError:
                 return {}
+            return data if isinstance(data, dict) else {}
 
         def _scope(self):
             return auth.check(app.cfg, self.headers.get("Authorization"))
 
         def _guard(self, scopes):
-            """Return scope bila lolos; kirim error dan return None bila tidak."""
+            """Return scope bila lolos; kirim error dan return None bila tidak.
+
+            Rate limit dicek sebelum auth dengan bucket terpisah untuk
+            token tidak valid, supaya brute force tertahan tanpa mengunci
+            bucket Bos/manajer yang sah. Di belakang tunnel semua klien
+            terlihat 127.0.0.1, jadi scope adalah pembeda bucket.
+            """
             scope = self._scope()
-            if scope is None:
-                self._send(401, {"error": "token tidak valid"})
-                return None
-            key = f"{self.client_address[0]}:{scope}"
+            key = f"{self.client_address[0]}:{scope or 'unauth'}"
             if not app.rate_limiter.allow(key):
                 self._send(429, {"error": "rate limit"})
+                return None
+            if scope is None:
+                self._send(401, {"error": "token tidak valid"})
                 return None
             if scope not in scopes:
                 self._send(403, {"error": f"scope {scope} tidak boleh"})
@@ -127,6 +160,17 @@ def make_handler(app):
         # ---------- routing ----------
 
         def do_GET(self):
+            try:
+                self._get()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception:
+                try:
+                    self._send(500, {"error": "kesalahan server"})
+                except Exception:
+                    pass
+
+        def _get(self):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             if path == "/api/health":
@@ -134,6 +178,8 @@ def make_handler(app):
                     "ok": True,
                     "agents": len(profiles.list_divisions(
                         app.cfg["agents_dir"])),
+                    "lane": ("mock" if app.cfg["lane"].get("url")
+                             == "mock://" else "live"),
                     "queue_pending": app.queue.pending()})
             if path == "/" or path.startswith("/static/"):
                 return self._serve_static(path)
@@ -155,13 +201,30 @@ def make_handler(app):
                         app.conn, thread_id),
                     "messages": bus.thread_messages(app.conn, thread_id)})
             if path == "/api/audit":
-                n = int(parse_qs(parsed.query).get("n", ["50"])[0])
+                try:
+                    n = int(parse_qs(parsed.query).get("n", ["50"])[0])
+                except ValueError:
+                    return self._send(400, {"error": "n harus angka"})
+                n = max(1, min(200, n))
                 return self._send(200, {"audit": audit.recent(app.conn, n)})
             return self._send(404, {"error": "tidak ditemukan"})
 
         def do_POST(self):
+            try:
+                self._post()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception:
+                try:
+                    self._send(500, {"error": "kesalahan server"})
+                except Exception:
+                    pass
+
+        def _post(self):
             path = urlparse(self.path).path.rstrip("/") or "/"
             body = self._body()
+            if body is None:
+                return self._send(413, {"error": "body terlalu besar"})
             if path in ("/api/threads",) or \
                     re.fullmatch(r"/api/threads/\d+/message", path):
                 scope = self._guard({"bos", "manajer"})
@@ -193,11 +256,17 @@ def make_handler(app):
                 elif verb == "revive":
                     app.scheduler.revive(division)
                 elif verb == "topup":
-                    budget.top_up(app.conn, division,
-                                  int(body.get("extra_llm", 10)))
+                    try:
+                        extra = int(body.get("extra_llm", 10))
+                    except (TypeError, ValueError):
+                        return self._send(400,
+                                          {"error": "extra_llm harus angka"})
+                    if not 1 <= extra <= 1000:
+                        return self._send(
+                            400, {"error": "extra_llm harus 1-1000"})
+                    budget.top_up(app.conn, division, extra)
                     audit.log(app.conn, "bos", "top_up",
-                              {"agent": division,
-                               "extra": int(body.get("extra_llm", 10))})
+                              {"agent": division, "extra": extra})
                 return self._send(200, {"ok": True, "agent": division,
                                         "verb": verb})
             return self._send(404, {"error": "tidak ditemukan"})
@@ -223,8 +292,11 @@ def make_handler(app):
             if not participants:
                 return self._send(404, {"error": "thread tidak ada"})
             for agent_id in participants:
-                bus.send_message(app.conn, thread_id, sender, agent_id,
-                                 "chat", body.get("body", ""))
+                try:
+                    bus.send_message(app.conn, thread_id, sender, agent_id,
+                                     "chat", body.get("body", ""))
+                except bus.ThreadClosed:
+                    return self._send(409, {"error": "thread tertutup"})
                 app.scheduler.wake(agent_id, reason, priority=priority)
             return self._send(200, {"thread_id": thread_id,
                                     "notified": participants})

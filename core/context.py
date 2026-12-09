@@ -37,10 +37,18 @@ def build_messages(profile, policy_text, inbox, budget_left,
         f"{ACTION_FORMAT}")
     memory_tail = profile.memory[-4000:] if profile.memory else "(kosong)"
     if inbox:
-        inbox_text = "\n\n".join(
-            f"[thread {m['thread_id']} | {m.get('thread_title','')} | "
-            f"dari {m['sender']} | {m['kind']}]\n{m['body']}"
-            for m in inbox)
+        parts, total = [], 0
+        for m in inbox:
+            body = str(m["body"])[:4000]
+            total += len(body)
+            if total > 12000:
+                parts.append("[inbox dipotong: terlalu panjang, "
+                             "minta ringkasan pengirim]")
+                break
+            parts.append(
+                f"[thread {m['thread_id']} | {m.get('thread_title','')} | "
+                f"dari {m['sender']} | {m['kind']}]\n{body}")
+        inbox_text = "\n\n".join(parts)
     else:
         inbox_text = "(tidak ada pesan baru)"
     steps = ""
