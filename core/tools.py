@@ -45,9 +45,12 @@ def _denied(cfg, real_path):
 def _resolve(cfg, path, roots):
     """Realpath di dalam salah satu root, atau None bila ditolak."""
     root = _root(cfg)
-    candidate = os.path.realpath(os.path.join(root, str(path or "")))
+    raw = str(path or "")
+    candidate = os.path.realpath(
+        raw if os.path.isabs(raw) else os.path.join(root, raw))
     for rel in roots:
-        allowed = os.path.realpath(os.path.join(root, rel))
+        allowed = os.path.realpath(
+            rel if os.path.isabs(rel) else os.path.join(root, rel))
         if candidate == allowed or \
                 candidate.startswith(allowed + os.sep):
             if _denied(cfg, candidate):
@@ -56,9 +59,13 @@ def _resolve(cfg, path, roots):
     return None
 
 
+def _read_roots(cfg):
+    return list(cfg["tools"]["read_roots"]) + \
+        list(cfg.get("project_roots") or [])
+
+
 def _read_file(cfg, division, args):
-    path = _resolve(cfg, args.get("path"),
-                    cfg["tools"]["read_roots"])
+    path = _resolve(cfg, args.get("path"), _read_roots(cfg))
     if path is None:
         return "Gagal: path di luar root baca atau terlarang."
     if not os.path.isfile(path):
@@ -72,8 +79,7 @@ def _read_file(cfg, division, args):
 
 
 def _list_dir(cfg, division, args):
-    path = _resolve(cfg, args.get("path") or "work",
-                    cfg["tools"]["read_roots"])
+    path = _resolve(cfg, args.get("path") or "work", _read_roots(cfg))
     if path is None:
         return "Gagal: path di luar root baca atau terlarang."
     if not os.path.isdir(path):
@@ -90,8 +96,7 @@ def _search_text(cfg, division, args):
     query = str(args.get("query") or "")
     if not query:
         return "Gagal: query kosong."
-    base = _resolve(cfg, args.get("path") or "work",
-                    cfg["tools"]["read_roots"])
+    base = _resolve(cfg, args.get("path") or "work", _read_roots(cfg))
     if base is None:
         return "Gagal: path di luar root baca atau terlarang."
     root = _root(cfg)
@@ -297,10 +302,7 @@ def _validate_argv(cfg, division, argv):
             if arg.startswith("-"):
                 continue
             if "/" in arg or arg in (".", ".."):
-                if _resolve(cfg, arg, cfg["tools"]["read_roots"]
-                            + [os.path.relpath(p, _root(cfg))
-                               for p in cfg.get("project_roots")
-                               or []]) is None:
+                if _resolve(cfg, arg, _read_roots(cfg)) is None:
                     return (f"path {arg!r} di luar root baca atau "
                             f"terlarang.")
         return None
@@ -355,9 +357,16 @@ def _run_command(cfg, division, args, conn=None):
 
 
 def _write_target(cfg, division, path):
-    """Path tulis sah: di write root, subfolder divisi sendiri/shared."""
+    """Path tulis sah: subfolder divisi sendiri/shared/folder proyek."""
     root = _root(cfg)
-    candidate = os.path.realpath(os.path.join(root, str(path or "")))
+    raw = str(path or "")
+    candidate = os.path.realpath(
+        raw if os.path.isabs(raw) else os.path.join(root, raw))
+    for project in cfg.get("project_roots") or []:
+        allowed = os.path.realpath(project)
+        if candidate.startswith(allowed + os.sep) and \
+                not _denied(cfg, candidate):
+            return candidate
     for rel in cfg["tools"]["write_roots"]:
         allowed = os.path.realpath(os.path.join(root, rel))
         if candidate.startswith(allowed + os.sep):

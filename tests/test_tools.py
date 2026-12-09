@@ -318,3 +318,60 @@ class TestRunCommand(unittest.TestCase):
         self.assertIn("exit 2", out)
         self.assertTrue(os.path.isfile(os.path.join(
             self.root, "work", "engineering", "hitung.py")))
+
+
+class TestProjectRoots(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, "company")
+        self.project = os.path.join(self.tmp.name, "proyek-uji")
+        os.makedirs(os.path.join(self.root, "work", "engineering"))
+        os.makedirs(self.project)
+        open(os.path.join(self.project, "README.md"), "w").write("proyek")
+        open(os.path.join(self.project, "rahasia.env"), "w").write("x")
+        from core import db
+        self.conn = db.connect(os.path.join(self.root, "t.db"))
+        db.init_schema(self.conn)
+        self.cfg = make_cfg(self.root)
+        self.cfg["project_roots"] = [self.project]
+        self.cfg["exec"] = {"enabled": True, "timeout_s": 10,
+                            "allowlist": ["ls", "python3"]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_tool(self, name, args, division="engineering"):
+        return tools.run_tool(self.cfg, division, name, args,
+                              conn=self.conn)
+
+    def test_read_write_project(self):
+        out = self.run_tool("read_file",
+                            {"path": os.path.join(self.project,
+                                                  "README.md")})
+        self.assertIn("proyek", out)
+        out = self.run_tool("write_file",
+                            {"path": os.path.join(self.project,
+                                                  "catatan.md"),
+                             "content": "dari engineering"})
+        self.assertNotIn("Gagal", out)
+
+    def test_unregistered_folder_rejected(self):
+        other = os.path.join(self.tmp.name, "lain")
+        os.makedirs(other)
+        open(os.path.join(other, "x.md"), "w").write("x")
+        out = self.run_tool("read_file",
+                            {"path": os.path.join(other, "x.md")})
+        self.assertTrue(out.startswith("Gagal:"), out)
+
+    def test_project_lock_and_deny(self):
+        self.run_tool("write_file",
+                      {"path": os.path.join(self.project, "a.md"),
+                       "content": "satu"})
+        out = self.run_tool("write_file",
+                            {"path": os.path.join(self.project, "a.md"),
+                             "content": "dua"}, division="finance")
+        self.assertTrue(out.startswith("Gagal:"), out)
+        out = self.run_tool("read_file",
+                            {"path": os.path.join(self.project,
+                                                  "rahasia.env")})
+        self.assertTrue(out.startswith("Gagal:"), out)

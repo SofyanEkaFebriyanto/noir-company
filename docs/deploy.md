@@ -64,3 +64,22 @@ kapan saja.
   sefy.my.id 200, kantorv3 200, noir.sefy.my.id 200.
 - Brief pertama ke Nadia (marketing) dijawab laporan ke Bos dalam
   hitungan detik lewat lane 9Router asli; audit lengkap.
+
+## Eksekusi teknis (Fase 2)
+
+Config produksi `config.local.json` bisa menimpa:
+
+```json
+{
+  "exec": {"enabled": true, "timeout_s": 60,
+           "allowlist": ["python3", "node", "git", "ls", "cat",
+                         "head", "tail", "wc", "grep", "find"]},
+  "project_roots": []
+}
+```
+
+`project_roots` adalah daftar path absolut folder proyek yang Bos
+daftarkan untuk dibaca, ditulis, dan dijadikan cwd eksekusi agent.
+Kosong berarti tidak ada folder proyek yang terbuka. Perintah di
+luar allowlist hanya jalan sekali lewat approval Bos yang terikat
+sidik argv persisnya.
