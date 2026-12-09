@@ -172,3 +172,64 @@ class TestTasksApi(E2EBase):
                                     "result": "dibatalkan"})
         self.assertEqual(code, 200)
         self.assertEqual(out["task"]["status"], "gagal")
+
+
+class TestFase1Flow(E2EBase):
+    def test_task_delegate_tool_approval_report(self):
+        replies = [
+            '{"action":"create_task","title":"Cek catatan riset",'
+            '"description":"baca catatan","owner":"research",'
+            '"parent_id":1}',
+            '{"action":"sleep"}',
+            '{"action":"tool","name":"read_file",'
+            '"args":{"path":"work/research/catatan.md"}}',
+            '{"action":"update_task","task_id":2,"status":"selesai",'
+            '"result":"catatan terbaca: tren AI"}',
+            '{"action":"sleep"}',
+            '{"action":"request_approval","kind":"kirim_keluar",'
+            '"title":"Posting hasil riset","detail":"caption final",'
+            '"recommendation":"faktual","task_id":1}',
+            '{"action":"sleep"}',
+            '{"action":"report","title":"Selesai",'
+            '"body":"approval disetujui, siap posting"}',
+            '{"action":"sleep"}',
+        ]
+        self.start(replies)
+        os.makedirs(os.path.join(self.tmp.name, "work", "research"))
+        open(os.path.join(self.tmp.name, "work", "research",
+                          "catatan.md"), "w").write("tren AI minggu ini")
+        self.app.cfg["company_root"] = self.tmp.name
+
+        code, out = self.call("POST", "/api/tasks", token="bos-secret",
+                              body={"title": "Siapkan konten tren",
+                                    "description": "delegasi riset",
+                                    "owner": "marketing"})
+        self.assertEqual(code, 201)
+        from core import tasks as tasks_mod, approvals as appr_mod
+        self.assertTrue(wait_until(
+            lambda: (tasks_mod.get(self.app.conn, 2) or {})
+            .get("status") == "selesai"))
+        code, _ = self.call("POST", "/api/threads", token="bos-secret",
+                            body={"to": "marketing", "title": "Lanjut",
+                                  "body": "minta approval posting"})
+        self.assertEqual(code, 200)
+        self.assertTrue(wait_until(
+            lambda: len(appr_mod.list_pending(self.app.conn)) == 1))
+        code, _ = self.call("POST", "/api/approvals/1/decide",
+                            token="mgr-secret",
+                            body={"decision": "approved"})
+        self.assertEqual(code, 403)
+        code, _ = self.call("POST", "/api/approvals/1/decide",
+                            token="bos-secret",
+                            body={"decision": "approved"})
+        self.assertEqual(code, 200)
+        self.assertTrue(wait_until(
+            lambda: any(r["action"] == "agent_action"
+                        and "report" in str(r["detail"])
+                        for r in audit.recent(self.app.conn, 50))))
+        actions = {r["action"] for r in audit.recent(self.app.conn, 50)}
+        for expected in ("create_task", "tool_call",
+                         "request_approval", "decide_approval"):
+            self.assertIn(expected, actions)
+        self.assertEqual(tasks_mod.get(self.app.conn, 1)["status"],
+                         "jalan")
