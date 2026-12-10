@@ -69,9 +69,9 @@ DEFAULT_CONFIG = {
         "mock_replies": [],
     },
     "budget": {
-        "llm_calls_per_agent_day": 40,
-        "messages_per_agent_day": 30,
-        "global_llm_calls_day": 400,
+        "llm_calls_per_agent_day": 120,
+        "messages_per_agent_day": 90,
+        "global_llm_calls_day": 1500,
         "reset_hour_wib": 7,
     },
     "heartbeat": {

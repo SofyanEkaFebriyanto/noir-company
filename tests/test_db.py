@@ -16,7 +16,7 @@ class TestDb(unittest.TestCase):
     def test_config_defaults(self):
         cfg = db.load_config("/nonexistent/config.json")
         self.assertEqual(cfg["port"], 8096)
-        self.assertEqual(cfg["budget"]["llm_calls_per_agent_day"], 40)
+        self.assertEqual(cfg["budget"]["llm_calls_per_agent_day"], 120)
         self.assertEqual(cfg["budget"]["global_llm_calls_day"], 400)
         self.assertEqual(cfg["heartbeat"]["routine_hours"], 2)
 

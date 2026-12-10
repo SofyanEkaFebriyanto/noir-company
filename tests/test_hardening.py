@@ -91,7 +91,7 @@ class TestAgentGuards(unittest.TestCase):
                 sched.run_wake("marketing", "test")
                 left = budget.remaining(conn, "marketing",
                                         sched.cfg["budget"])
-                self.assertEqual(left["messages"], 29)
+                self.assertEqual(left["messages"], 89)
             finally:
                 q.stop()
 

@@ -1,6 +1,6 @@
 {
   "name": "Rendra",
   "heartbeat_hours": 2,
-  "budget_llm_calls": 40,
+  "budget_llm_calls": 120,
   "active_v1": true
 }

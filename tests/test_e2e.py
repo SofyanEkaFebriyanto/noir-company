@@ -103,7 +103,7 @@ class TestE2E(E2EBase):
         from core import budget
         left = budget.remaining(self.app.conn, "marketing",
                                 self.cfg["budget"])
-        self.assertEqual(left["llm_calls"], 37)  # 2 langkah + 1 bangun balasan
+        self.assertEqual(left["llm_calls"], 117)  # 2 langkah + 1 bangun balasan
 
     def test_budget_stops_chain(self):
         self.start(['{"action":"report","title":"x","body":"y"}'] * 10)
