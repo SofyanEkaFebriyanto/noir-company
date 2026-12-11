@@ -86,10 +86,10 @@ class TestDiscussions(unittest.TestCase):
         a = actions.parse_action(
             '{"action":"discuss_reply","discussion_id":3,"body":"ok"}')
         self.assertEqual(a.type, "discuss_reply")
-        with self.assertRaises(actions.ActionInvalid):
-            actions.parse_action(
-                '{"action":"discuss_reply","discussion_id":"3",'
-                '"body":"ok"}')
+        coerced = actions.parse_action(
+            '{"action":"discuss_reply","discussion_id":"3",'
+            '"body":"ok"}')
+        self.assertEqual(coerced.params["discussion_id"], 3)
         with self.assertRaises(actions.ActionInvalid):
             actions.parse_action(
                 '{"action":"start_discussion","topic":"x",'
