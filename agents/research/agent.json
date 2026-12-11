@@ -1,6 +1,1 @@
-{
-  "name": "Sinta",
-  "heartbeat_hours": 2,
-  "budget_llm_calls": 120,
-  "active_v1": true
-}
+{"active_v1":true,"budget_llm_calls":120,"heartbeat_hours":2,"max_steps_per_wake":16,"name":"Sinta"}

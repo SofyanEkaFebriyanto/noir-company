@@ -323,7 +323,13 @@ class Scheduler:
         step_results = []
         done_actions = []
         stopped = "max_steps"
-        max_steps = self.cfg["heartbeat"]["max_steps_per_wake"]
+        max_steps = profile.config.get(
+            "max_steps_per_wake",
+            self.cfg["heartbeat"]["max_steps_per_wake"])
+        try:
+            max_steps = max(1, min(32, int(max_steps)))
+        except (TypeError, ValueError):
+            max_steps = self.cfg["heartbeat"]["max_steps_per_wake"]
         format_retried = False
         steps = 0
         while steps < max_steps:
@@ -345,7 +351,8 @@ class Scheduler:
                 active_tasks=tasks.active_for(self.conn, division),
                 pending_approvals=approvals.pending_for(
                     self.conn, division),
-                goals_block=goals.context_block(self.conn))
+                goals_block=goals.context_block(self.conn),
+                max_steps=max_steps)
             priority = (llm.PRIO_BOS if reason == "bos"
                         else llm.PRIO_TASK if inbox
                         else llm.PRIO_HEARTBEAT)
@@ -400,11 +407,70 @@ class Scheduler:
             step_results.append(outcome)
         if self.agent_status(division) == "awake":
             self._set_status(division, "sleeping")
+        continued = self._maybe_continue_task(
+            division, stopped, done_actions)
         audit.log(self.conn, division, "wake_done",
                   {"steps": steps, "stopped": stopped,
-                   "actions": done_actions})
+                   "actions": done_actions, "continued": continued})
         return {"steps": steps, "stopped": stopped,
-                "actions": done_actions}
+                "actions": done_actions, "continued": continued}
+
+    def _maybe_continue_task(self, division, stopped,
+                             done_actions=None):
+        """Bangunkan lagi agent yang kehabisan langkah di tengah task.
+
+        Pilot tren gagal tiga hari karena satu bangun habis untuk
+        fetch dan file hasil tidak pernah tertulis. Rem: maks 3
+        lanjutan otomatis per task, sesudah itu task menunggu
+        heartbeat atau Bos. Sleep tanpa aksi apa pun padahal task
+        masih 'baru' juga dilanjutkan; sleep setelah delegasi atau
+        kerja nyata adalah penantian sah, tidak diganggu. Task
+        menunggu approval tidak diganggu.
+        """
+        if stopped not in ("max_steps", "sleep"):
+            return None
+        if stopped == "sleep" and done_actions not in (None, ["sleep"]):
+            return None
+        if self.kill_switch_on() or \
+                self.agent_status(division) == "killed":
+            return None
+        active = [t for t in tasks.active_for(self.conn, division)
+                  if t["status"] in ("baru", "jalan")]
+        if stopped == "sleep":
+            active = [t for t in active if t["status"] == "baru"]
+        if not active:
+            return None
+        task = active[0]
+        key = f"task_continuations:{task['id']}"
+        row = self.conn.execute(
+            "SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        count = int(row["value"]) if row else 0
+        limit = self.cfg.get("heartbeat", {}).get(
+            "max_task_continuations", 3)
+        if count >= limit:
+            audit.log(self.conn, "system", "task_continuation_limit",
+                      {"agent": division, "task": task["id"],
+                       "count": count})
+            return None
+        self.conn.execute(
+            "INSERT INTO kv(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(count + 1)))
+        self.conn.commit()
+        audit.log(self.conn, "system", "task_continuation",
+                  {"agent": division, "task": task["id"],
+                   "count": count + 1, "stopped": stopped})
+        self.notify_agent(
+            division,
+            f"Lanjutkan task #{task['id']} \"{task['title']}\" sekarang. "
+            f"Bangun sebelumnya berhenti ({stopped}) dan task belum "
+            f"tertutup. Ini lanjutan otomatis {count + 1} dari {limit}. "
+            f"Prioritas: tulis file hasil dari data yang sudah kamu "
+            f"punya sebelum fetch tambahan, lalu update_task selesai "
+            f"dengan result atau gagal dengan alasannya. Jangan sleep "
+            f"sebelum task tertutup, kecuali menunggu approval Bos "
+            f"atau input divisi lain yang benar-benar belum datang.")
+        return task["id"]
 
     def _execute(self, division, profile, action):
         bcfg = self._budget_cfg(profile)

@@ -47,7 +47,8 @@ ke divisi terkait atau laporkan ke Bos apa adanya."""
 
 def build_messages(profile, policy_text, inbox, budget_left,
                    step_results, peers=None, active_tasks=None,
-                   pending_approvals=None, goals_block=""):
+                   pending_approvals=None, goals_block="",
+                   max_steps=8):
     peers = peers or []
     peer_lines = "\n".join(
         f"- {p['division']}: {p['name']}" for p in peers
@@ -60,7 +61,9 @@ def build_messages(profile, policy_text, inbox, budget_left,
         f"{profile.identity}\n\n{profile.soul}{skills}\n\n"
         f"## Policy perusahaan\n\n{policy_text}\n\n"
         f"## Rekan kepala divisi\n\n{peer_lines}\n\n"
-        f"{ACTION_FORMAT}")
+        + ACTION_FORMAT.replace(
+            "maks 8 langkah per bangun",
+            f"maks {max_steps} langkah per bangun"))
     memory_tail = profile.memory[-4000:] if profile.memory else "(kosong)"
     if inbox:
         parts, total = [], 0

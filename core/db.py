@@ -86,6 +86,7 @@ DEFAULT_CONFIG = {
         "routine_hours": 2,
         "quiet_hours": 6,
         "max_steps_per_wake": 8,
+        "max_task_continuations": 3,
         "max_thread_turns": 12,
     },
     "auth": {
