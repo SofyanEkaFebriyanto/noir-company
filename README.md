@@ -308,5 +308,3 @@ entirely with your own credentials and your own fence.
 Made by Sofyan Eka Febriyanto · [company.noirstudio.web.id](https://company.noirstudio.web.id)
 
 </div>
-
-Made by sofyan -> @NoirVill
