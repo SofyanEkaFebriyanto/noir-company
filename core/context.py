@@ -85,7 +85,7 @@ def build_messages(profile, policy_text, inbox, budget_left,
     task_lines = "\n".join(
         f"- #{t['id']} [{t['status']}] {_flat(t['title'])} "
         f"(dari {t['created_by']})"
-        + (f": {_flat(t['description'])[:300]}"
+        + (f": {_flat(t['description'])[:2000]}"
            if t.get("description") else "")
         for t in (active_tasks or [])) or "(tidak ada task aktif)"
     approval_lines = "\n".join(

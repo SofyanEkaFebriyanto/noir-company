@@ -470,7 +470,9 @@ class Scheduler:
             f"punya sebelum fetch tambahan, lalu update_task selesai "
             f"dengan result atau gagal dengan alasannya. Jangan sleep "
             f"sebelum task tertutup, kecuali menunggu approval Bos "
-            f"atau input divisi lain yang benar-benar belum datang.")
+            f"atau input divisi lain yang benar-benar belum datang.\n\n"
+            f"Instruksi task selengkapnya:\n"
+            f"{(task.get('description') or '')[:2000]}")
         return task["id"]
 
     def _execute(self, division, profile, action):
