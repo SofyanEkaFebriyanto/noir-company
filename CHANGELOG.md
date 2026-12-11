@@ -1,0 +1,98 @@
+# Changelog
+
+All notable changes to Noir Company are documented here. The format is
+based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+this project adheres to semantic versioning from v1.0.0 onward.
+
+## [Unreleased]
+
+_Nothing yet. Wake a division, fix a fence — then add it here._
+
+## [1.0.0] — 2026-12-11
+
+First tagged release. Everything shipped from the first commit through
+the live Phase 3 system, gathered into one release.
+
+### Added — Phase 0: Foundation
+
+- Scaffold: `server.py` (HTTP API + static UI + scheduler + LLM queue),
+  `config.json`, SQLite schema, project layout
+- 18 division-head profiles under `agents/` (IDENTITY / SOUL / MEMORY),
+  `tools/seed_agents.py`, and the company `POLICY.md`
+- Append-only audit log
+- Inter-agent message bus with maximum-turn caps
+- Hard-stop budgets: per-agent and global daily caps, 07:00 WIB reset
+- Priority LLM queue with backoff and a built-in mock lane
+- Structured agent action parser (including DSML tolerance for DeepSeek)
+- Autonomous heartbeat: bounded wake loop with anti-loop guards
+- HTTP API with boss/manager token scopes and pre-auth rate limiting
+- Dashboard UI: org chart, threads, audit view, kill switch
+
+### Added — Phase 1: Work, Fenced
+
+- Per-division LLM lanes with per-provider queues and fallback URLs
+- Task board core: agents create and delegate tasks, anti-loop delegation
+  rules, active task injected into agent context
+- REST task-board API for boss and manager
+- Tiered read tools (root allowlist, anti-SSRF) and tiered write tools
+  (per-division tiers, folder locks)
+- Locked 4-kind approval queue (money, external send, delete, customer
+  data) — decisions reserved to the boss
+- Morning digest at 07:05 WIB delivered to the boss thread
+
+### Added — Phase 2: Technical Execution
+
+- Sandbox runner: clean environment, hard resource limits
+- `run_command` tool with command allowlist and argv validation
+- Out-of-allowlist commands execute once, only via boss approval bound
+  to the exact argv fingerprint
+- Registered project folders (`project_roots`) for agent read/write/execute
+- Kill switch terminates in-flight executions
+
+### Added — Phase 3: Manager Interface
+
+- MCP endpoint (JSON-RPC 2.0 over HTTP) with token-scoped tools:
+  `company_status`, `list_agents`, `agent_profile`, `brief_agent`,
+  `read_thread`, `list_tasks`, `task_report`, `list_approvals`,
+  `start_discussion`, `list_discussions`, `discussion_report`
+- `decide_approval` registered for the boss token only — managers cannot
+  approve, top up budgets, or wake agents
+- Company goals entering bounded agent context, with a goals panel in the UI
+- REST parity for every MCP tool
+
+### Added — Internal Discussions
+
+- Discussion mode: 2–6 division heads plus a moderator, 1–3 turn-taking
+  rounds, moderator closes with a conclusion convertible directly into a
+  task
+- Entry points: web UI, REST `/api/discussions`, MCP `start_discussion`,
+  and the agent `start_discussion` action
+
+### Added — Community & Project Health (v1.0.0)
+
+- Rewritten English-primary `README.md` (features, architecture, safety
+  model, API/MCP reference, roadmap)
+- `LICENSE` (All Rights Reserved), `CODE_OF_CONDUCT.md`,
+  `CONTRIBUTING.md`, `SECURITY.md`, this `CHANGELOG.md`
+- GitHub issue templates, PR template, and a CI workflow running the
+  full test suite
+
+### Fixed / Hardened (across phases)
+
+- SQLite locking, atomic folder locks, queue accounting, body-size caps
+- Worker-lane rebinding, lane errors mid-task auto-continue, agents must
+  close the active task before sleeping
+- Hardening passes per phase: argv approval binding, write-flag handling,
+  output caps, deny-listed arguments, project-folder locks, MCP argument
+  type coercion, boss-goal priority, guard-before-body on sensitive routes
+- `fetch_url` returns readable text instead of raw HTML; full task
+  descriptions now enter agent context intact
+
+### Verification
+
+- 154 automated tests passing (`python3 -m unittest discover -s tests`)
+- Live at https://company.noirstudio.web.id since 2026-12-09 —
+  see `docs/deploy.md` for the production verification record
+
+[Unreleased]: https://github.com/SofyanEkaFebriyanto/noir-company/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/SofyanEkaFebriyanto/noir-company/releases/tag/v1.0.0

@@ -1,0 +1,53 @@
+name: "🐛 Bug report"
+description: Something broke, leaked, or behaved unsafely
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security issues (auth bypass, approval-gate
+        bypass, sandbox escape, credential exposure) must NOT go here** —
+        follow `SECURITY.md` and report privately instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - API / REST (`server.py`, `/api/*`)
+        - MCP endpoint (`core/mcp.py`)
+        - Executor / sandbox (`core/executor.py`)
+        - Approvals / policy gate (`core/approvals.py`, `POLICY.md`)
+        - LLM lanes / queue (`core/llm.py`)
+        - Tasks / delegation (`core/tasks.py`)
+        - Discussions (`core/discussions.py`)
+        - Budget / heartbeat (`core/budget.py`, `core/heartbeat.py`)
+        - Dashboard UI (`static/`)
+        - Deploy / config (`docs/deploy.md`)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Observed behaviour, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps or failing test. Redact all tokens/keys — names only, never values.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "e.g. local, Python 3.12, mock lane / commit abc123"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      render: text
+      description: Test output or tracebacks only — no secrets, no live MEMORY.md content.

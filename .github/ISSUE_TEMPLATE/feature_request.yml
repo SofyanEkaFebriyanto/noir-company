@@ -1,0 +1,35 @@
+name: "✨ Feature request"
+description: Propose a concrete improvement
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For open-ended architecture talk, prefer
+        [Discussions](https://github.com/SofyanEkaFebriyanto/noir-company/discussions).
+        Use this form for concrete, scoped proposals.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What can't the company do today that it should?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should change? Which module(s) under core/, agents/, or server.py would it touch?
+    validations:
+      required: true
+  - type: textarea
+    id: fence
+    attributes:
+      label: Fence impact
+      description: Does this touch approvals, executor allowlist, token scopes, budgets, or secrets handling? If yes, explain how the safety model in POLICY.md still holds. Write "none" if it doesn't touch them.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

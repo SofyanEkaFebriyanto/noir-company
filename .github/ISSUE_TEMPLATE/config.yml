@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 💬 GitHub Discussions
+    url: https://github.com/SofyanEkaFebriyanto/noir-company/discussions
+    about: Questions, show-and-tell, and architecture conversation live here.
+  - name: 🔒 Report a vulnerability privately
+    url: https://github.com/SofyanEkaFebriyanto/noir-company/blob/main/SECURITY.md
+    about: Do not open a public issue for security problems — follow SECURITY.md.
