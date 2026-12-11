@@ -427,7 +427,8 @@ class Scheduler:
         kerja nyata adalah penantian sah, tidak diganggu. Task
         menunggu approval tidak diganggu.
         """
-        if stopped not in ("max_steps", "sleep", "lane_error"):
+        if stopped not in ("max_steps", "sleep", "lane_error",
+                           "invalid_action"):
             return None
         if stopped == "sleep" and done_actions not in (None, ["sleep"]):
             return None

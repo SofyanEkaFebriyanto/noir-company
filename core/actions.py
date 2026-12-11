@@ -44,13 +44,18 @@ class Action:
 def parse_action(text):
     if not text or not isinstance(text, str):
         raise ActionInvalid("respons kosong")
-    data = _extract_json(text)
+    data = _extract_json(text) or _extract_dsml(text)
     if data is None:
         raise ActionInvalid("tidak ada JSON aksi yang valid")
     action_type = data.get("action")
     if action_type not in ACTION_TYPES:
         raise ActionInvalid(f"tipe aksi tidak diizinkan: {action_type!r}")
     params = {k: v for k, v in data.items() if k != "action"}
+    for field in ("task_id", "discussion_id", "thread_id",
+                  "parent_id", "rounds"):
+        if isinstance(params.get(field), str) and \
+                params[field].strip().lstrip("-").isdigit():
+            params[field] = int(params[field])
     for field in REQUIRED[action_type]:
         if not params.get(field):
             raise ActionInvalid(
@@ -79,6 +84,47 @@ def parse_action(text):
             raise ActionInvalid(
                 "participants harus daftar nama divisi")
     return Action(type=action_type, params=params)
+
+
+TOOL_NAMES = {"read_file", "list_dir", "search_text", "fetch_url",
+              "write_file", "append_file", "run_command"}
+
+
+def _extract_dsml(text):
+    """Format tool-call bawaan DeepSeek (DSML) jadi aksi JSON setara.
+
+    Lane DeepSeek kadang menjawab dengan blok DSML alih-alih JSON
+    aksi yang diminta, dan bangun agent mati sebagai invalid_action
+    di tengah task. Tiga bentuk yang terlihat di produksi:
+    invoke name="tool" dengan parameter name+args, invoke bernama
+    tool langsung dengan parameter argumennya, dan invoke bernama
+    aksi dengan parameter field-nya.
+    """
+    invoke = re.search(
+        r'<｜DSML｜\s*invoke\s+name="([^"]+)">(.*?)</｜DSML｜\s*invoke>',
+        text, re.S)
+    if not invoke:
+        return None
+    name, body = invoke.group(1).strip(), invoke.group(2)
+    params = {}
+    for pname, is_string, value in re.findall(
+            r'<｜DSML｜\s*parameter\s+name="([^"]+)"'
+            r'(?:\s+string="(true|false)")?>(.*?)'
+            r'</｜DSML｜\s*parameter>', body, re.S):
+        value = value.strip()
+        if is_string == "false":
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                pass
+        params[pname] = value
+    if name == "tool":
+        return {"action": "tool", **params}
+    if name in TOOL_NAMES:
+        return {"action": "tool", "name": name, "args": params}
+    if name in ACTION_TYPES:
+        return {"action": name, **params}
+    return None
 
 
 def _extract_json(text):
