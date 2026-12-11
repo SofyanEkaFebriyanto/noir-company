@@ -223,8 +223,20 @@ def _fetch_url(cfg, division, args):
         if not any(t in ctype for t in ("text/", "json", "xml")):
             return f"Gagal: Content-Type {ctype} bukan teks."
         text = data[:MAX_FETCH].decode("utf-8", "replace")
-        if len(data) > MAX_FETCH:
-            text += "\n[...dipotong 64 KB]"
+        if "text/html" in ctype:
+            # HTML mentah memenuhi konteks agent dan mendorongnya
+            # menulis script fetch sendiri. Kembalikan teks bacanya.
+            import html as html_mod
+            import re as re_mod
+            text = re_mod.sub(
+                r"(?is)<(script|style|noscript)[^>]*>.*?</\1>",
+                " ", text)
+            text = re_mod.sub(r"(?s)<[^>]+>", " ", text)
+            text = html_mod.unescape(text)
+            text = re_mod.sub(r"[ \t]+", " ", text)
+            text = re_mod.sub(r"\n\s*\n+", "\n\n", text).strip()
+        if len(text) > 12000:
+            text = text[:12000] + "\n[...dipotong 12 ribu karakter]"
         return text
     return "Gagal: redirect terlalu banyak."
 

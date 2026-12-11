@@ -105,6 +105,7 @@ class TestReadTools(unittest.TestCase):
             out = self.run_tool("fetch_url",
                                 {"url": "http://contoh.example/"})
         self.assertIn("halo publik", out)
+        self.assertNotIn("<html>", out)
 
     def test_unknown_tool_rejected(self):
         out = self.run_tool("run_shell", {"cmd": "ls"})
