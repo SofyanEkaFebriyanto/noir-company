@@ -6,6 +6,22 @@ this project adheres to semantic versioning from v1.0.0 onward.
 
 ## [Unreleased]
 
+### Added — Brief Perusahaan (diskusi adaptif otomatis)
+
+- Bos cukup memberi satu brief: `POST /api/briefs`, MCP `brief_company`,
+  atau form UI "Brief untuk perusahaan". Peserta dipilih adaptif dari
+  divisi aktif v1 (skor kata kunci rute + irisan token profil), maks 4,
+  moderator Product. Divisi tidak aktif tidak pernah dipilih.
+- Diskusi berfase: ronde 1 proposal (+risiko), ronde berikutnya kritik
+  usulan terlemah dengan perbaikan konkret. Kesimpulan diskusi brief
+  **wajib** menjadi task (task_owner + task_title) yang memuat brief
+  asli Bos; owner mengerjakan sampai selesai.
+- Verifikasi moderator: task brief yang selesai memicu review Product
+  terhadap brief asli — cukup berarti laporan final ke Bos, kurang
+  berarti satu task revisi (tertaut balik ke diskusi), lalu final.
+- Kolom baru `discussions.brief_mode` + `review_task_id` (migrasi DB
+  lama otomatis). Diskusi macet tetap ditutup manual via UI/API.
+
 ### Changed — Dashboard UI (design pass)
 
 - Accessibility: skip-link, focus-visible menyeluruh, target sentuh

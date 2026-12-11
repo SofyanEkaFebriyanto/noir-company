@@ -86,8 +86,17 @@
       <div class="section-head">
         <h2 id="discussions-title">Diskusi antar divisi</h2>
         <span id="discussions-summary" class="muted"></span>
-        <button id="new-discussion-toggle" type="button">Diskusi baru</button>
+        <button id="new-discussion-toggle" type="button">Diskusi manual</button>
       </div>
+      <form id="company-brief-form" class="brief-form">
+        <label>Brief untuk perusahaan
+          <textarea id="company-brief-text" rows="3" required maxlength="1000"
+            placeholder="Contoh: riset tren AI minggu ini, lalu buatkan draft kontennya untuk minggu depan"></textarea>
+        </label>
+        <button type="submit">Kirim brief — diskusi &amp; eksekusi otomatis</button>
+        <p class="muted">Kepala divisi terkait dipilih otomatis dari brief ini, berdiskusi (proposal, lalu kritik), moderator menyimpulkan jadi task, dan hasilnya diverifikasi moderator sebelum laporan final.</p>
+        <p id="company-brief-error" class="error" role="alert"></p>
+      </form>
       <form id="discussion-form" class="brief-form" hidden>
         <label>Topik
           <input id="discussion-topic" required maxlength="200">

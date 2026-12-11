@@ -7,13 +7,70 @@ tetap berlaku: budget per agent, audit, kill switch, maks giliran.
 Tidak ada jalur chat eksternal; transkrip tinggal di thread.
 """
 import json
+import re
 from datetime import datetime, timezone
 
-from core import audit, bus, tasks
+from core import audit, bus, profiles, tasks
 
 DEFAULT_CFG = {"max_participants": 6, "max_rounds": 3,
-               "default_rounds": 2, "max_open": 3}
+               "default_rounds": 2, "max_open": 3,
+               "brief_max_participants": 4, "brief_rounds": 2}
 STATUSES = {"jalan", "kesimpulan", "selesai", "ditutup"}
+
+# Routing adaptif brief Bos: kata kunci per divisi. Skor juga ditambah
+# irisan token brief dengan teks profil (identity+soul+skills), jadi
+# divisi yang profilnya diperdalam otomatis lebih mudah terpilih.
+ROUTE_KEYWORDS = {
+    "product": {"prioritas", "goal", "roadmap", "strategi", "rencana",
+                "keputusan", "tenggat", "deadline", "tujuan"},
+    "research": {"riset", "tren", "berita", "intel", "kompetitor",
+                 "sumber", "fakta", "teknologi", "ai", "data",
+                 "video", "peluang"},
+    "engineering": {"kode", "code", "program", "aplikasi", "app",
+                    "website", "api", "bug", "error", "server",
+                    "deploy", "database", "sistem", "teknis",
+                    "script", "fitur", "pengembangan", "otomatis"},
+    "marketing": {"konten", "content", "branding", "pemasaran",
+                  "sosmed", "instagram", "tiktok", "caption",
+                  "iklan", "audiens", "promosi", "viral", "personal"},
+    "finance": {"saham", "investasi", "keuangan", "emas", "gold",
+                "forex", "crypto", "kripto", "dividen", "idx",
+                "pasar", "uang", "trading", "portofolio"},
+    "design": {"desain", "design", "logo", "visual", "ui", "ux",
+               "tampilan", "warna", "tipografi"},
+    "security": {"keamanan", "security", "pentest", "celah",
+                 "vulnerability", "serangan"},
+    "testing": {"test", "testing", "qa", "kualitas", "regression"},
+    "sales": {"penjualan", "sales", "prospek", "klien", "pipeline"},
+    "support": {"dukungan", "support", "keluhan", "bantuan"},
+    "academic": {"belajar", "sekolah", "materi", "ujian", "kuliah",
+                 "pelajaran"},
+    "healthcare": {"kesehatan", "medis", "pasien", "sakit"},
+    "gis": {"peta", "gis", "lokasi", "geografi", "wilayah"},
+    "game-development": {"game", "gim", "permainan", "gameplay"},
+    "spatial-computing": {"xr", "vr", "ar", "spatial", "metaverse"},
+    "paid-media": {"ads", "paid", "campaign", "iklanberbayar"},
+    "project-management": {"sprint", "backlog", "milestone",
+                           "proyek", "manajemen"},
+    "specialized": set(),
+}
+STOPWORDS = {
+    "dan", "yang", "untuk", "dengan", "adalah", "ini", "itu", "dari",
+    "pada", "ke", "di", "of", "the", "a", "an", "to", "for", "and",
+    "bantu", "buatkan", "buatlah", "tolong", "saya", "gw", "gue",
+    "aku", "kamu", "kita", "ada", "akan", "bisa", "perlu", "minta",
+    "hasil", "hasilnya", "tentang", "mengenai", "supaya", "agar",
+    "lagi", "sama", "juga", "tidak", "nggak", "ya", "dong",
+}
+# Urutan isi bila skor seri/kosong: riset & teknik dulu, koordinator
+# selalu hadir sebagai moderator lewat jalur terpisah.
+FILL_ORDER = ["research", "engineering", "product", "marketing",
+              "finance"]
+
+
+def _tokens(text):
+    return [t for t in re.findall(r"[a-z][a-z0-9-]{1,}", str(text or "").lower())
+            if t not in STOPWORDS]
 
 
 class DiscussionRejected(Exception):
@@ -22,6 +79,97 @@ class DiscussionRejected(Exception):
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def plan_brief(text, candidates, cfg=None):
+    """Rencanakan diskusi brief Bos secara adaptif.
+
+    candidates: [{"division", "name", "active", "profile_text"}].
+    Skor tiap kandidat = 3x kata kunci rute yang kena + 1x token unik
+    brief yang ada di teks profil + 3x bila nama divisi disebut.
+    Peserta diambil dari kandidat aktif berskor > 0 (maks
+    brief_max_participants), moderator Product bila aktif, sisanya
+    diisi urutan FILL_ORDER sampai minimal 2 peserta. Divisi tidak
+    aktif hanya ikut dalam peta skor (transparansi), tidak dipilih.
+    Mengembalikan dict {participants, moderator, rounds, scores}.
+    """
+    cfg = {**DEFAULT_CFG, **(cfg or {})}
+    if not str(text or "").strip():
+        raise DiscussionRejected("brief kosong")
+    brief_tokens = set(_tokens(text))
+    scores = {}
+    for cand in candidates:
+        div = cand["division"]
+        score = 0
+        score += 3 * len(brief_tokens & ROUTE_KEYWORDS.get(div, set()))
+        profile_tokens = set(_tokens(cand.get("profile_text") or ""))
+        score += len({t for t in brief_tokens & profile_tokens
+                      if len(t) >= 3})
+        for part in div.replace("-", " ").split():
+            if part in brief_tokens:
+                score += 3
+        scores[div] = score
+    active = [c["division"] for c in candidates if c.get("active")]
+    if len(active) < 2:
+        raise DiscussionRejected(
+            "divisi aktif kurang dari 2, brief perusahaan tidak bisa "
+            f"dibentuk (aktif: {', '.join(active) or 'tidak ada'})")
+    priority = {d: i for i, d in enumerate(FILL_ORDER)}
+    ranked = sorted(active, key=lambda d: (-scores.get(d, 0),
+                                           priority.get(d, 99), d))
+    moderator = "product" if "product" in active else ranked[0]
+    cap = max(2, min(int(cfg.get("brief_max_participants", 4)),
+                     int(cfg.get("max_participants", 6))))
+    participants = [moderator]
+    for div in ranked:
+        if len(participants) >= cap:
+            break
+        if div != moderator and scores.get(div, 0) > 0:
+            participants.append(div)
+    for div in ranked:  # isi sampai minimal 2 peserta
+        if len(participants) >= 2:
+            break
+        if div not in participants:
+            participants.append(div)
+    rounds = cfg.get("brief_rounds", cfg["default_rounds"])
+    if isinstance(rounds, bool) or not isinstance(rounds, int) \
+            or not 1 <= rounds <= cfg["max_rounds"]:
+        rounds = cfg["default_rounds"]
+    return {"participants": participants, "moderator": moderator,
+            "rounds": rounds,
+            "scores": {d: scores.get(d, 0) for d in active}}
+
+
+def _candidates(agents_dir):
+    out = []
+    for div in profiles.list_divisions(agents_dir):
+        try:
+            profile = profiles.load_profile(agents_dir, div)
+        except Exception:
+            continue
+        skills_text = " ".join(profile.skills.values())
+        out.append({
+            "division": div,
+            "name": profile.name,
+            "active": bool(profile.config.get("active_v1")),
+            "profile_text": f"{profile.identity} {profile.soul} "
+                            f"{skills_text}",
+        })
+    return out
+
+
+def start_brief(conn, text, agents_dir, created_by="bos", cfg=None):
+    """Brief Bos -> diskusi adaptif. Mengembalikan (discussion_id, plan).
+
+    Pemanggil wajib memanggil prompt giliran lewat scheduler (seperti
+    start_discussion) supaya modul ini bebas thread.
+    """
+    plan = plan_brief(text, _candidates(agents_dir), cfg)
+    discussion_id, _ = start(
+        conn, str(text).strip(), plan["participants"],
+        moderator=plan["moderator"], rounds=plan["rounds"],
+        created_by=created_by, cfg=cfg, brief_mode=True)
+    return discussion_id, plan
 
 
 def _row(r):
@@ -54,7 +202,7 @@ def current_speaker(disc):
 
 
 def start(conn, topic, participants, moderator=None, rounds=None,
-          created_by="bos", cfg=None):
+          created_by="bos", cfg=None, brief_mode=False):
     """Mulai diskusi. Mengembalikan (discussion_id, pembicara_pertama).
 
     Pembicara pertama belum dibangunkan di sini; pemanggil mengirim
@@ -87,19 +235,20 @@ def start(conn, topic, participants, moderator=None, rounds=None,
             f"(maks {cfg['max_open']}), tutup satu dulu")
     thread_id = bus.create_thread(
         conn, created_by, f"Diskusi: {topic[:120]}", seen)
+    topic_cap = 1000 if brief_mode else 500
     cur = conn.execute(
         "INSERT INTO discussions(thread_id, topic, moderator, "
         "participants, rounds, current_round, turn_index, status, "
-        "created_by, created_at, updated_at) "
-        "VALUES(?,?,?,?,?,1,0,'jalan',?,?,?)",
-        (thread_id, topic[:500], moderator, json.dumps(seen), rounds,
-         created_by, _now(), _now()))
+        "brief_mode, created_by, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,1,0,'jalan',?,?,?,?)",
+        (thread_id, topic[:topic_cap], moderator, json.dumps(seen),
+         rounds, 1 if brief_mode else 0, created_by, _now(), _now()))
     discussion_id = cur.lastrowid
     conn.commit()
     audit.log(conn, created_by, "start_discussion",
               {"discussion": discussion_id, "thread": thread_id,
                "participants": seen, "moderator": moderator,
-               "rounds": rounds})
+               "rounds": rounds, "brief_mode": bool(brief_mode)})
     return discussion_id, seen[0]
 
 
@@ -123,21 +272,45 @@ def prompt_for(conn, disc):
     else:
         lines.append("Belum ada yang bicara, kamu pembuka.")
     if disc["status"] == "kesimpulan":
+        if disc.get("brief_mode"):
+            lines.append(
+                "Semua ronde selesai. Brief ini brief Bos: kesimpulan "
+                "WAJIB jadi task. Tutup dengan SATU aksi "
+                "discuss_conclude berisi keputusan final yang "
+                "mensintesis usulan dan kritik terbaik, dan WAJIB isi "
+                "task_owner (divisi paling tepat mengerjakan hasil "
+                "akhir) dan task_title (judul hasil konkret). "
+                "Kesimpulan tanpa task ditolak sistem. Setelah itu "
+                "sleep.")
+        else:
+            lines.append(
+                "Semua ronde selesai. Sebagai moderator, tutup diskusi "
+                "dengan SATU aksi discuss_conclude berisi kesimpulan dan "
+                "keputusan. Bila ada tindak lanjut nyata, isi task_owner "
+                "dan task_title supaya langsung jadi task untuk divisi "
+                "itu; bila tidak ada, kosongkan keduanya. Setelah itu "
+                "sleep.")
+    elif disc["current_round"] > 1:
         lines.append(
-            "Semua ronde selesai. Sebagai moderator, tutup diskusi "
-            "dengan SATU aksi discuss_conclude berisi kesimpulan dan "
-            "keputusan. Bila ada tindak lanjut nyata, isi task_owner "
-            "dan task_title supaya langsung jadi task untuk divisi "
-            "itu; bila tidak ada, kosongkan keduanya. Setelah itu "
-            "sleep.")
+            f"Ronde {disc['current_round']} dari {disc['rounds']} "
+            f"(ronde kritik), sekarang giliranmu ({speaker}). Dengan "
+            f"SATU aksi discuss_reply (discussion_id {disc['id']}): "
+            f"kritik usulan peserta lain yang paling lemah atau paling "
+            f"berisiko untuk brief ini, sebut kelemahannya secara "
+            f"spesifik dan beri perbaikan konkret yang bisa langsung "
+            f"dipakai moderator. Jangan ajukan usul baru dari nol dan "
+            f"jangan mengulang pendapatmu ronde lalu. Maks sekitar 150 "
+            f"kata. Setelah itu sleep, giliran pindah otomatis.")
     else:
         lines.append(
             f"Ronde {disc['current_round']} dari {disc['rounds']}, "
-            f"sekarang giliranmu ({speaker}). Sampaikan pendapatmu "
-            f"dari sudut divisimu dengan SATU aksi discuss_reply "
-            f"(discussion_id {disc['id']}), tanggapi pendapat peserta "
-            f"lain bila ada, jangan mengulang. Maks sekitar 150 kata. "
-            f"Setelah itu sleep, giliran pindah otomatis.")
+            f"sekarang giliranmu ({speaker}). Sampaikan usulanmu dari "
+            f"sudut divisimu dengan SATU aksi discuss_reply "
+            f"(discussion_id {disc['id']}): pendekatan yang kamu "
+            f"usulkan, alasan singkat, dan risiko utamanya. Tanggapi "
+            f"usulan yang sudah masuk bila ada, jangan mengulang. "
+            f"Maks sekitar 150 kata. Setelah itu sleep, giliran "
+            f"pindah otomatis.")
     return "\n\n".join(lines)
 
 
@@ -209,12 +382,29 @@ def conclude(conn, discussion_id, division, conclusion,
             f"diskusi ini")
     if not str(conclusion or "").strip():
         raise DiscussionRejected("kesimpulan kosong")
+    if disc.get("brief_mode") and not (task_owner and task_title):
+        raise DiscussionRejected(
+            "brief Bos wajib ditutup sebagai task: isi task_owner "
+            "dan task_title")
     task_id = None
     if task_owner and task_title:
+        if disc.get("brief_mode"):
+            description = (
+                f"Brief Bos (diskusi #{discussion_id}, moderator "
+                f"{disc['moderator']}, peserta "
+                f"{', '.join(disc['participants'])}):\n"
+                f"{str(disc['topic'])[:1000]}\n\n"
+                f"Kesimpulan moderator:\n{str(conclusion)[:2000]}\n\n"
+                f"Selesaikan brief ini secara utuh dari kesimpulan "
+                f"di atas; tutup task dengan result yang menjawab "
+                f"brief asli.")
+        else:
+            description = (
+                f"Tindak lanjut diskusi #{discussion_id}: "
+                f"{disc['topic']}\n\n"
+                f"Kesimpulan moderator:\n{str(conclusion)[:2000]}")
         task_id = tasks.create(
-            conn, str(task_title)[:200],
-            f"Tindak lanjut diskusi #{discussion_id}: {disc['topic']}\n\n"
-            f"Kesimpulan moderator:\n{str(conclusion)[:2000]}",
+            conn, str(task_title)[:200], description,
             task_owner, division, cfg=task_cfg)
     conn.execute(
         "INSERT INTO messages(thread_id, sender, recipient, kind, "
@@ -231,6 +421,22 @@ def conclude(conn, discussion_id, division, conclusion,
     audit.log(conn, division, "discuss_conclude",
               {"discussion": discussion_id, "task": task_id})
     return get(conn, discussion_id), task_id
+
+
+def get_by_task(conn, task_id):
+    """Diskusi brief yang task hasilnya (atau task revisi review) ini."""
+    row = conn.execute(
+        "SELECT * FROM discussions WHERE task_id=? "
+        "OR review_task_id=? ORDER BY id DESC LIMIT 1",
+        (task_id, task_id)).fetchone()
+    return _row(row)
+
+
+def set_review_task(conn, discussion_id, task_id):
+    conn.execute(
+        "UPDATE discussions SET review_task_id=?, updated_at=? "
+        "WHERE id=?", (task_id, _now(), discussion_id))
+    conn.commit()
 
 
 def close(conn, discussion_id, actor):

@@ -355,6 +355,20 @@ $("brief-form").addEventListener("submit", async (e) => {
 $("new-discussion-toggle").addEventListener("click", () => {
   $("discussion-form").hidden = !$("discussion-form").hidden;
 });
+$("company-brief-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("company-brief-error").textContent = "";
+  try {
+    await api("POST", "/api/briefs",
+              { brief: $("company-brief-text").value });
+  } catch (_) {
+    $("company-brief-error").textContent =
+      "Brief gagal dikirim. Diskusi terbuka mungkin sudah mencapai maks 3, atau divisi aktif kurang dari 2.";
+    return;
+  }
+  $("company-brief-text").value = "";
+  refresh();
+});
 $("discussion-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const participants = [...$("discussion-participants").selectedOptions]

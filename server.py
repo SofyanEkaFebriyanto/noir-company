@@ -303,6 +303,29 @@ def make_handler(app):
                 if scope is None:
                     return
                 return self._post_message(path, scope, body)
+            if path == "/api/briefs":
+                # Brief Bos untuk perusahaan: peserta dipilih adaptif,
+                # diskusi berfase, kesimpulan wajib jadi task, lalu
+                # moderator me-review hasilnya sebelum laporan final.
+                scope = self._guard({"bos", "manajer"})
+                if scope is None:
+                    return
+                try:
+                    discussion_id, plan = discussions.start_brief(
+                        app.conn, body.get("brief", ""),
+                        app.cfg["agents_dir"], created_by=scope,
+                        cfg=app.cfg.get("discussion"))
+                except discussions.DiscussionRejected as e:
+                    return self._send(400, {"error": str(e)})
+                speaker = app.scheduler.prompt_discussion_turn(
+                    discussion_id)
+                return self._send(201, {
+                    "discussion_id": discussion_id,
+                    "moderator": plan["moderator"],
+                    "participants": plan["participants"],
+                    "rounds": plan["rounds"],
+                    "scores": plan["scores"],
+                    "current_speaker": speaker})
             if path == "/api/discussions":
                 scope = self._guard({"bos", "manajer"})
                 if scope is None:

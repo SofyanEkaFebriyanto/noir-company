@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS discussions(
   moderator TEXT, participants TEXT, rounds INTEGER,
   current_round INTEGER DEFAULT 1, turn_index INTEGER DEFAULT 0,
   status TEXT DEFAULT 'jalan', conclusion TEXT, task_id INTEGER,
+  brief_mode INTEGER DEFAULT 0, review_task_id INTEGER,
   created_by TEXT, created_at TEXT, updated_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_discussions_status
   ON discussions(status, id);
@@ -220,6 +221,16 @@ def init_schema(conn):
         if col not in cols:
             conn.execute(
                 f"ALTER TABLE approvals ADD COLUMN {col} TEXT")
+    # migrasi kolom brief perusahaan untuk DB diskusi yang sudah hidup
+    dcols = {r["name"] for r in conn.execute(
+        "PRAGMA table_info(discussions)").fetchall()}
+    if "brief_mode" not in dcols:
+        conn.execute(
+            "ALTER TABLE discussions ADD COLUMN brief_mode "
+            "INTEGER DEFAULT 0")
+    if "review_task_id" not in dcols:
+        conn.execute(
+            "ALTER TABLE discussions ADD COLUMN review_task_id INTEGER")
     conn.execute(
         "INSERT INTO kv(key, value) VALUES('schema_version', ?) "
         "ON CONFLICT(key) DO NOTHING", (str(SCHEMA_VERSION),))

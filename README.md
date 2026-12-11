@@ -70,6 +70,7 @@ profiles briefed over MCP (muse4ai), org-chart/budget/heartbeat patterns
 | **2 — Technical execution** | Sandbox runner (clean env, hard limits), `run_command` with allowlist + argv validation, out-of-allowlist commands run once via boss approval bound to the exact argv fingerprint, registered project folders for read/write/execute, kill switch terminates in-flight executions |
 | **3 — Manager interface** | MCP endpoint (JSON-RPC 2.0 over HTTP) with token-scoped tools for an external manager agent, company goals in bounded agent context, REST parity for every MCP tool, managers can brief and monitor but **cannot** decide approvals, top up budgets, or wake agents — those gates are boss-token only |
 | **Discussions** | Internal discussion mode: 2–6 division heads + a moderator, 1–3 rounds of turn-taking, moderator closes with a conclusion that can become a task directly. Start it from the UI, REST `/api/discussions`, MCP `start_discussion`, or an agent action |
+| **Company brief** | The boss just writes a brief (`POST /api/briefs`, MCP `brief_company`, or the UI form): participants are auto-selected adaptively from active divisions by relevance to the brief, round 1 is proposals, round 2 is critique, the moderator's conclusion **must** become a task, the owner executes, and the moderator reviews the result against the original brief (max one revision) before the final report to the boss |
 
 ## The 18 divisions
 
@@ -198,6 +199,7 @@ session, `Authorization: Bearer <manager-token>`
 |---|---|
 | `company_status`, `list_agents`, `agent_profile` | read the company (profile excludes memory) |
 | `brief_agent` | send a task to a division head — they wake immediately |
+| `brief_company` | send one brief to the whole company — adaptive participant selection, phased discussion (proposals → critique), mandatory concluding task, moderator review of the result |
 | `read_thread`, `list_tasks`, `task_report` | monitor work |
 | `list_approvals` | read the approval queue (managers cannot decide) |
 | `start_discussion`, `list_discussions`, `discussion_report` | run/monitor internal multi-agent discussions |

@@ -206,3 +206,38 @@ class TestMcpE2E(McpBase):
             "task_report", {"task_id": task_id}, token="mgr-secret")
         self.assertFalse(is_err)
         self.assertEqual(report["task"]["created_by"], "manajer")
+
+
+class TestBriefCompany(McpBase):
+    def setUp(self):
+        def activate(cfg, tmp):
+            for div, name in [("marketing", "Nadia"),
+                              ("research", "Sinta")]:
+                json.dump({"name": name, "heartbeat_hours": 99,
+                           "active_v1": True},
+                          open(os.path.join(tmp, "agents", div,
+                                            "agent.json"), "w"))
+        self.start(['{"action":"sleep"}'] * 20, cfg_extra=activate)
+
+    def test_mcp_brief_company_creates_adaptive_discussion(self):
+        _, mgr = self.mcp("tools/list", token="mgr-secret")
+        mgr_names = [t["name"] for t in mgr["result"]["tools"]]
+        self.assertIn("brief_company", mgr_names)
+        is_err, out = self.tool_result("brief_company", {
+            "brief": "riset tren teknologi AI minggu ini"},
+            token="mgr-secret")
+        self.assertFalse(is_err)
+        self.assertIn("discussion_id", out)
+        self.assertIn("research", out["participants"])
+        self.assertIn(out["moderator"], out["participants"])
+        self.assertEqual(out["rounds"], 2)
+
+    def test_rest_briefs_endpoint_and_validation(self):
+        code, data = self.call("POST", "/api/briefs", token="mgr-secret",
+                               body={"brief": "selesaikan tugas ini"})
+        self.assertEqual(code, 201, data)
+        self.assertIn("discussion_id", data)
+        self.assertGreaterEqual(len(data["participants"]), 2)
+        code, data = self.call("POST", "/api/briefs", token="mgr-secret",
+                               body={"brief": "  "})
+        self.assertEqual(code, 400)

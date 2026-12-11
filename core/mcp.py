@@ -36,6 +36,11 @@ _TOOLS = [
       "participants": {"type": "array", "items": {"type": "string"}},
       "moderator": {"type": "string"},
       "rounds": {"type": "integer"}}),
+    ("brief_company", "Kirim brief ke perusahaan: peserta dipilih "
+     "adaptif dari divisi aktif, berdiskusi proposal lalu kritik, "
+     "moderator menyimpulkan jadi task dan me-review hasilnya "
+     "sebelum laporan final. Bos cukup memberi brief.",
+     {"brief": {"type": "string"}}),
     ("list_discussions", "Daftar diskusi internal beserta status "
      "dan giliran bicara saat ini.", {}),
     ("discussion_report", "Satu diskusi beserta transkripnya.",
@@ -243,6 +248,21 @@ def _dispatch(app, scope, name, args):
             raise _ToolError(str(e))
         speaker = app.scheduler.prompt_discussion_turn(discussion_id)
         return {"discussion_id": discussion_id,
+                "current_speaker": speaker}
+    if name == "brief_company":
+        try:
+            discussion_id, plan = discussions.start_brief(
+                conn, _str_arg(args, "brief", required=True),
+                app.cfg["agents_dir"], created_by=scope,
+                cfg=app.cfg.get("discussion"))
+        except discussions.DiscussionRejected as e:
+            raise _ToolError(str(e))
+        speaker = app.scheduler.prompt_discussion_turn(discussion_id)
+        return {"discussion_id": discussion_id,
+                "moderator": plan["moderator"],
+                "participants": plan["participants"],
+                "rounds": plan["rounds"],
+                "scores": plan["scores"],
                 "current_speaker": speaker}
     if name == "list_discussions":
         out = []

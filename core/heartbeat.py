@@ -35,6 +35,9 @@ class Scheduler:
         self._counter = itertools.count()
         self._running = set()
         self._queued = set()
+        # divisi moderator -> discussion_id yang sedang direview;
+        # create_task berikutnya dari moderator itu = task revisi.
+        self._pending_review = {}
         self._lock = threading.Lock()
         self._threads = []
         self._stopped = threading.Event()
@@ -475,6 +478,59 @@ class Scheduler:
             f"{(task.get('description') or '')[:2000]}")
         return task["id"]
 
+    def _maybe_review_discussion_result(self, task):
+        """Review moderator atas hasil task dari brief perusahaan.
+
+        Brief Bos -> diskusi -> kesimpulan jadi task -> owner selesai.
+        Moderator menilai hasil vs brief asli: cukup = laporan final
+        ke Bos; kurang = SATU task revisi (tertaut balik lewat
+        _pending_review). Maks 1x revisi; penyelesaian revisi memicu
+        pemberitahuan final (laporan ke Bos, tanpa task baru).
+        """
+        disc = discussions.get_by_task(self.conn, task["id"])
+        if not disc or not disc.get("brief_mode"):
+            return None
+        key = f"disc_review_count:{disc['id']}"
+        row = self.conn.execute(
+            "SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        count = int(row["value"]) if row else 0
+        header = (
+            f"Review hasil diskusi #{disc['id']} (brief Bos). "
+            f"Brief asli: {str(disc['topic'])[:1000]}\n"
+            f"Task #{task['id']} \"{task['title']}\" oleh "
+            f"{task['owner']} selesai dengan status "
+            f"{task['status']}. Result: "
+            f"{str(task.get('result') or '(tanpa result)')[:2000]}")
+        if count >= 1:  # task revisi selesai: review terakhir = final
+            self.notify_agent(
+                disc["moderator"],
+                header + "\n\nJatah review diskusi ini habis. "
+                "Laporkan FINAL ke Bos via report: brief Bos, "
+                "kesimpulan diskusi, task yang dijalankan, dan "
+                "hasil akhirnya. Jangan buat task baru.")
+        else:
+            self.conn.execute(
+                "INSERT INTO kv(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=?",
+                (key, str(count + 1), str(count + 1)))
+            self.conn.commit()
+            self._pending_review[disc["moderator"]] = disc["id"]
+            self.notify_agent(
+                disc["moderator"],
+                header + "\n\nNilai hasil ini terhadap brief asli. "
+                "Bila sudah memenuhi: laporkan FINAL ke Bos via "
+                "report (ringkasan diskusi, keputusan, hasil task, "
+                "dan bukti/link file bila ada). Bila kurang: buat "
+                "SATU task revisi untuk "
+                f"{task['owner']} via create_task dengan kriteria "
+                "perbaikan eksplisit terhadap brief, lalu report ke "
+                "Bos bahwa revisi berjalan. Jangan kerjakan revisi "
+                "sendiri.")
+        audit.log(self.conn, "system", "discussion_review",
+                  {"discussion": disc["id"], "task": task["id"],
+                   "review_count": count + 1})
+        return disc["id"]
+
     def _execute(self, division, profile, action):
         bcfg = self._budget_cfg(profile)
         if action.type == "send_message":
@@ -530,6 +586,15 @@ class Scheduler:
             audit.log(self.conn, division, "create_task",
                       {"task": task_id, "owner": owner,
                        "title": str(action.params["title"])[:120]})
+            pending_disc = self._pending_review.get(division)
+            if pending_disc and owner != division:
+                self._pending_review.pop(division, None)
+                discussions.set_review_task(
+                    self.conn, pending_disc, task_id)
+                audit.log(self.conn, division,
+                          "discussion_review_task",
+                          {"discussion": pending_disc,
+                           "task": task_id, "owner": owner})
             if owner != division:
                 self.wake(owner, f"task dari {division}",
                           priority=llm.PRIO_TASK)
@@ -544,6 +609,8 @@ class Scheduler:
                 return f"Gagal update task: {e}"
             audit.log(self.conn, division, "update_task",
                       {"task": task["id"], "status": task["status"]})
+            if task["status"] in ("selesai", "gagal"):
+                self._maybe_review_discussion_result(task)
             return f"Task #{task['id']} sekarang {task['status']}."
         if action.type == "request_approval":
             task_id = action.params.get("task_id")

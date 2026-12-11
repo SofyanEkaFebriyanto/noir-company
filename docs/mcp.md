@@ -16,6 +16,11 @@ tempel di dokumen. Token Bos hanya di sesi UI Sofyan.
 - `list_agents` kepala divisi, status, budget
 - `agent_profile` profil satu divisi, tanpa memory
 - `brief_agent` kirim task ke kepala divisi, dia langsung bangun
+- `brief_company` kirim brief ke perusahaan: peserta dipilih adaptif
+  dari divisi aktif (skor kata kunci + profil), berdiskusi proposal
+  lalu kritik, moderator menyimpulkan **wajib** jadi task, owner
+  mengerjakan, lalu moderator me-review hasilnya (maks 1x revisi)
+  sebelum laporan final ke Bos. Bos cukup memberi brief
 - `read_thread`, `list_tasks`, `task_report` pantau kerja
 - `list_approvals` antrian approval, baca saja
 - `start_discussion` mulai diskusi internal antar kepala divisi
