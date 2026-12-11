@@ -8,7 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from core import (approvals, audit, auth, budget, bus, db, discussions,
-                  executor, goals, heartbeat, llm, mcp, profiles, tasks)
+                  executor, goals, heartbeat, llm, mcp, profiles, tasks,
+                  telegram)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -36,16 +37,21 @@ class App:
         self.conn.execute(
             "UPDATE agents SET status='sleeping' WHERE status='awake'")
         self.conn.commit()
+        self.telegram = telegram.build_gateway(self)
 
     def start(self):
         self.queue.start()
         self.scheduler.start()
+        if self.telegram:
+            self.telegram.start()
         for division in profiles.list_divisions(self.cfg["agents_dir"]):
             if bus.inbox(self.conn, division):
                 self.scheduler.wake(division, "inbox dari sebelum restart",
                                     priority=llm.PRIO_TASK)
 
     def stop(self):
+        if self.telegram:
+            self.telegram.stop()
         self.scheduler.stop()
         self.queue.stop()
 

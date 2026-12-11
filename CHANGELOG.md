@@ -22,6 +22,19 @@ this project adheres to semantic versioning from v1.0.0 onward.
 - Kolom baru `discussions.brief_mode` + `review_task_id` (migrasi DB
   lama otomatis). Diskusi macet tetap ditutup manual via UI/API.
 
+### Added — Gateway Telegram (opsional, nonaktif bawaan)
+
+- `core/telegram.py`: long-polling Bot API (stdlib) sebagai thread
+  server. Hanya chat/user terdaftar yang dilayani; hanya perintah
+  yang memicu kerja: `/brief` = brief perusahaan, `/task <divisi>`
+  = task langsung, `/status`/`/help`. Pesan biasa diabaikan.
+- Setiap giliran diskusi, kesimpulan, dan hasil task diposting balik
+  ke grup atas nama kepala divisinya. Offset update + kaitan
+  chat→diskusi persisten di `kv`, anti-replay & anti-double-post.
+- Approval/kill switch sengaja tidak bisa dari Telegram (v1).
+  Setup lengkap di `docs/telegram.md`; aktifkan via
+  `telegram.enabled` + `NC_TELEGRAM_BOT_TOKEN` di `config.local.json`.
+
 ### Changed — Dashboard UI (design pass)
 
 - Accessibility: skip-link, focus-visible menyeluruh, target sentuh

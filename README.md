@@ -71,6 +71,7 @@ profiles briefed over MCP (muse4ai), org-chart/budget/heartbeat patterns
 | **3 — Manager interface** | MCP endpoint (JSON-RPC 2.0 over HTTP) with token-scoped tools for an external manager agent, company goals in bounded agent context, REST parity for every MCP tool, managers can brief and monitor but **cannot** decide approvals, top up budgets, or wake agents — those gates are boss-token only |
 | **Discussions** | Internal discussion mode: 2–6 division heads + a moderator, 1–3 rounds of turn-taking, moderator closes with a conclusion that can become a task directly. Start it from the UI, REST `/api/discussions`, MCP `start_discussion`, or an agent action |
 | **Company brief** | The boss just writes a brief (`POST /api/briefs`, MCP `brief_company`, or the UI form): participants are auto-selected adaptively from active divisions by relevance to the brief, round 1 is proposals, round 2 is critique, the moderator's conclusion **must** become a task, the owner executes, and the moderator reviews the result against the original brief (max one revision) before the final report to the boss |
+| **Telegram gateway** | Optional group channel (`core/telegram.py`, off by default): the boss runs `/brief …` for a company discussion or `/task <division> …` for a direct assignment in a registered group; the bot posts every discussion turn, the conclusion, and task results back to the group. Plain messages are ignored; approvals and the kill switch stay dashboard-only ([`docs/telegram.md`](docs/telegram.md)) |
 
 ## The 18 divisions
 
@@ -121,12 +122,12 @@ Repository layout:
 
 ```text
 server.py            HTTP API + static UI server + scheduler wiring
-core/                domain logic (18 modules: llm, tasks, bus, approvals,
+core/                domain logic (19 modules: llm, tasks, bus, approvals,
                      executor, mcp, discussions, goals, digest, …)
 agents/<division>/   agent.json + IDENTITY.md + SOUL.md + MEMORY.md (×18)
 static/              dashboard UI (index.html, app.js, style.css)
 tests/               154 unittest tests — units, hardening, e2e
-docs/                deploy.md, mcp.md, design specs & phase plans
+docs/                deploy.md, mcp.md, telegram.md, design specs & phase plans
 tools/               seed_agents.py, run.sh
 POLICY.md            the non-negotiable company rules (read this)
 DESIGN.md            dashboard visual system (tokens, components, rules)
