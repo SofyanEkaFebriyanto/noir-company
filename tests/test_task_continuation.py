@@ -72,6 +72,20 @@ class TestTaskContinuation(unittest.TestCase):
             finally:
                 q.stop()
 
+    def test_lane_error_with_open_task_continues(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn, q, sched = make_company(d, [])
+            try:
+                tid = tasks.create(conn, "Riset", "", "research", "bos")
+                tasks.update(conn, tid, "research", status="jalan")
+                self.assertEqual(
+                    sched._maybe_continue_task(
+                        "research", "lane_error"), tid)
+                self.assertIsNone(
+                    sched._maybe_continue_task("research", "budget"))
+            finally:
+                q.stop()
+
     def test_per_division_max_steps(self):
         with tempfile.TemporaryDirectory() as d:
             replies = ['{"action":"report","title":"x","body":"y"}'] * 20
