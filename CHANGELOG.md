@@ -6,7 +6,20 @@ this project adheres to semantic versioning from v1.0.0 onward.
 
 ## [Unreleased]
 
-_Nothing yet. Wake a division, fix a fence — then add it here._
+### Changed — Dashboard UI (design pass)
+
+- Accessibility: skip-link, focus-visible menyeluruh, target sentuh
+  minimum 44px, thread list bisa dibuka via keyboard (Enter/Space),
+  budget bar jadi `progressbar` ARIA, `prefers-reduced-motion` dihormati,
+  fokus Bos tidak hilang saat auto-refresh 15 detik, thread yang sedang
+  dibaca tidak lagi ditarik ke bawah oleh refresh
+- Visual: token radius bertingkat (kontrol/kartu/panel), kartu aktif v1
+  tanpa border-left tebal (tint + dot status), login card radius panel +
+  bayangan berlapis + brand mark, teks budget lebih ringkas, scrollbar
+  pesan & teks terpilih bertema, safe-area di header/main
+- Metadata: meta description, `theme-color`, favicon SVG, judul halaman
+  lebih deskriptif, footer app dengan tautan repo
+- Baru: `DESIGN.md` — dokumentasi sistem visual dashboard; `.github/FUNDING.yml`
 
 ## [1.0.0] — 2026-12-11
 

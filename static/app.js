@@ -57,8 +57,8 @@ function renderAgents(agents) {
       <div class="name">${esc(a.name)}</div>
       <div class="division">${esc(a.division.replace(/-/g, " "))}${a.active_v1 ? " · aktif v1" : ""}</div>
       <div class="status ${a.status}">${STATUS_LABEL[a.status] || a.status}</div>
-      <div class="budget-bar"><div class="budget-fill" style="width:${pct}%"></div></div>
-      <div class="budget-text">Sisa ${left} dari ${cap} panggilan LLM hari ini</div>
+      <div class="budget-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${cap}" aria-valuenow="${left}" aria-label="Sisa budget LLM ${esc(a.name)}"><div class="budget-fill" style="width:${pct}%"></div></div>
+      <div class="budget-text">Sisa ${left}/${cap} panggilan LLM hari ini</div>
       <div class="lane-text">${esc(a.lane_model || "")}</div>
       <div class="actions">
         <button data-verb="wake" data-agent="${a.id}">Bangunkan</button>
@@ -108,14 +108,18 @@ function renderDiscussions(discussions) {
 
 function renderThreads(threads) {
   $("threads").innerHTML = threads.map((t) => `
-    <li data-thread="${t.id}" class="${t.id === selectedThread ? "selected" : ""}" tabindex="0">
+    <li data-thread="${t.id}" class="${t.id === selectedThread ? "selected" : ""}" tabindex="0" role="button" aria-pressed="${t.id === selectedThread}" aria-label="Buka thread ${esc(t.title || "(tanpa judul)")}">
       <div class="t-title">${esc(t.title || "(tanpa judul)")}</div>
       <div class="t-meta">#${t.id} · ${esc(t.participants.join(", "))} · ${t.message_count} pesan · ${t.status === "open" ? "terbuka" : "tertutup"}</div>
       <div class="t-last">${esc(t.last_sender || "")}: ${esc(t.last_body || "")}</div>
     </li>`).join("") || '<li class="t-meta">Belum ada thread. Kirim brief pertama ke kepala divisi.</li>';
 }
 
-async function openThread(id) {
+async function openThread(id, opts = {}) {
+  const boxBefore = $("thread-messages");
+  const nearBottom = boxBefore.scrollHeight - boxBefore.scrollTop
+    - boxBefore.clientHeight < 80;
+  const sameThread = selectedThread === id;
   selectedThread = id;
   const data = await api("GET", "/api/threads/" + id);
   $("thread-view").hidden = false;
@@ -126,9 +130,16 @@ async function openThread(id) {
       <div class="m-body">${esc(m.body)}</div>
     </div>`).join("") || '<p class="muted">Belum ada pesan.</p>';
   const box = $("thread-messages");
-  box.scrollTop = box.scrollHeight;
-  document.querySelectorAll("#threads li").forEach((li) =>
-    li.classList.toggle("selected", Number(li.dataset.thread) === id));
+  // Auto-refresh tidak menarik Bos yang lagi baca riwayat ke bawah;
+  // hanya ikut ke bawah bila memang lagi di dekat dasar atau thread baru.
+  if (!sameThread || !opts.fromRefresh || nearBottom) {
+    box.scrollTop = box.scrollHeight;
+  }
+  document.querySelectorAll("#threads li").forEach((li) => {
+    const on = Number(li.dataset.thread) === id;
+    li.classList.toggle("selected", on);
+    li.setAttribute("aria-pressed", String(on));
+  });
 }
 
 function renderAudit(rows) {
@@ -217,8 +228,22 @@ function renderGoals(goals) {
     : '<p class="muted">Belum ada goal. Bos atau manajer bisa menambah lewat API.</p>';
 }
 
+let refreshing = false;
+
+function focusKey(el) {
+  if (!el || el === document.body || !document.contains(el)) return null;
+  if (el.id) return "#" + CSS.escape(el.id);
+  const threadLi = el.closest && el.closest("li[data-thread]");
+  if (threadLi) return `li[data-thread="${threadLi.dataset.thread}"]`;
+  const ds = Object.entries(el.dataset)
+    .map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join("");
+  return ds ? el.tagName.toLowerCase() + ds : null;
+}
+
 async function refresh() {
-  if (!token) return;
+  if (!token || refreshing) return;
+  refreshing = true;
+  const wantedFocus = focusKey(document.activeElement);
   try {
     const status = await api("GET", "/api/status");
     scope = status.scope || "";
@@ -240,8 +265,17 @@ async function refresh() {
     const audit = await api("GET", "/api/audit?n=40");
     renderAudit(audit.audit);
     renderExec(status, audit.audit);
-    if (selectedThread) await openThread(selectedThread);
-  } catch (e) { /* 401 sudah ditangani api() */ }
+    if (selectedThread) await openThread(selectedThread, { fromRefresh: true });
+  } catch (e) { /* 401 sudah ditangani api() */ } finally {
+    refreshing = false;
+    // Render ulang innerHTML tiap 15 detik tidak boleh mencuri fokus Bos.
+    if (wantedFocus) {
+      const target = document.querySelector(wantedFocus);
+      if (target && document.activeElement === document.body) {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
 }
 
 function tickClock() {
@@ -294,6 +328,13 @@ $("approvals").addEventListener("click", async (e) => {
 $("threads").addEventListener("click", (e) => {
   const li = e.target.closest("li[data-thread]");
   if (li) openThread(Number(li.dataset.thread));
+});
+$("threads").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const li = e.target.closest("li[data-thread]");
+  if (!li) return;
+  e.preventDefault();
+  openThread(Number(li.dataset.thread));
 });
 $("new-brief-toggle").addEventListener("click", () => {
   $("brief-form").hidden = !$("brief-form").hidden;

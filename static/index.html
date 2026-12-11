@@ -2,17 +2,22 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Noir Company</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Noir Company — dashboard 18 kepala divisi AI Sofyan: task board, approval Bos, eksekusi berpagar, diskusi antar divisi.">
+<meta name="theme-color" content="#14110b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23e8b84b'/%3E%3Ctext x='32' y='42' font-family='sans-serif' font-size='26' font-weight='800' text-anchor='middle' fill='%231a1405'%3ENC%3C/text%3E%3C/svg%3E">
+<title>Noir Company — Dashboard 18 Kepala Divisi</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Loncat ke konten utama</a>
 <div id="login" class="login" hidden>
   <form id="login-form" class="login-card">
-    <h1>Noir Company</h1>
+    <div class="login-brand"><span class="brand-mark" aria-hidden="true">NC</span><h1>Noir Company</h1></div>
     <p>Masukkan token Bos untuk masuk dashboard.</p>
     <label for="token">Token Bos</label>
-    <input id="token" type="password" autocomplete="current-password" required>
+    <input id="token" type="password" autocomplete="current-password" aria-describedby="login-error login-hint" required>
+    <p id="login-hint" class="muted">Token hanya disimpan di browser ini.</p>
     <button type="submit">Masuk</button>
     <p id="login-error" class="error" role="alert"></p>
   </form>
@@ -34,7 +39,7 @@
     </div>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section aria-labelledby="agents-title">
       <div class="section-head">
         <h2 id="agents-title">Kepala divisi</h2>
@@ -87,7 +92,7 @@
         <label>Topik
           <input id="discussion-topic" required maxlength="200">
         </label>
-        <label>Peserta (pilih 2 sampai 6, tahan Ctrl untuk banyak)
+        <label>Peserta (pilih 2 sampai 6, tahan Ctrl atau Cmd untuk banyak)
           <select id="discussion-participants" multiple size="6" required></select>
         </label>
         <label>Moderator
@@ -144,6 +149,10 @@
       </section>
     </div>
   </main>
+  <footer class="app-footer">
+    <span>Noir Company v1.0.0 · aturan kerja di <code>POLICY.md</code></span>
+    <a href="https://github.com/SofyanEkaFebriyanto/noir-company">GitHub</a>
+  </footer>
 </div>
 
 <script src="/static/app.js"></script>

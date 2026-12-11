@@ -128,6 +128,7 @@ tests/               154 unittest tests — units, hardening, e2e
 docs/                deploy.md, mcp.md, design specs & phase plans
 tools/               seed_agents.py, run.sh
 POLICY.md            the non-negotiable company rules (read this)
+DESIGN.md            dashboard visual system (tokens, components, rules)
 config.json          public config (mock lane by default)
 config.local.json    production secrets — gitignored, never commit
 ```
@@ -268,7 +269,7 @@ its boss's actual work.
 ## Community
 
 - 📖 Read first: [`POLICY.md`](POLICY.md) — the rules every agent (and
-  contributor) operates under.
+  contributor) operates under. UI changes also follow [`DESIGN.md`](DESIGN.md).
 - 🤝 [`CONTRIBUTING.md`](CONTRIBUTING.md) — setup, tests, PR flow.
 - 📜 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — how we treat each other.
 - 🔒 [`SECURITY.md`](SECURITY.md) — please report vulnerabilities
