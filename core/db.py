@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS goals(
   id INTEGER PRIMARY KEY, title TEXT, detail TEXT,
   status TEXT DEFAULT 'aktif', created_by TEXT,
   created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS discussions(
+  id INTEGER PRIMARY KEY, thread_id INTEGER, topic TEXT,
+  moderator TEXT, participants TEXT, rounds INTEGER,
+  current_round INTEGER DEFAULT 1, turn_index INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'jalan', conclusion TEXT, task_id INTEGER,
+  created_by TEXT, created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_discussions_status
+  ON discussions(status, id);
 """
 
 DEFAULT_CONFIG = {
@@ -87,6 +95,8 @@ DEFAULT_CONFIG = {
     },
     "lanes": {},
     "tasks": {"max_depth": 3, "max_children": 5, "max_open_per_owner": 10},
+    "discussion": {"max_participants": 6, "max_rounds": 3,
+                   "default_rounds": 2, "max_open": 3},
     "tools": {"read_roots": ["work", "agents"],
               "write_roots": ["work"], "fetch_enabled": True},
     "approvals": {"expiry_hours": 24},

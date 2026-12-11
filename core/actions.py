@@ -9,7 +9,9 @@ from dataclasses import dataclass
 
 ACTION_TYPES = {"send_message", "report", "update_memory",
                 "sleep", "create_task", "update_task",
-                "tool", "request_approval"}
+                "tool", "request_approval",
+                "start_discussion", "discuss_reply",
+                "discuss_conclude"}
 
 REQUIRED = {
     "send_message": ["to", "body"],
@@ -20,6 +22,9 @@ REQUIRED = {
     "update_task": ["task_id", "status"],
     "tool": ["name"],
     "request_approval": ["kind", "title", "detail"],
+    "start_discussion": ["topic", "participants"],
+    "discuss_reply": ["discussion_id", "body"],
+    "discuss_conclude": ["discussion_id", "conclusion"],
 }
 
 MAX_BODY = 8000
@@ -59,6 +64,20 @@ def parse_action(text):
         params["body"] = str(params["body"])[:MAX_BODY]
     if action_type == "update_memory":
         params["append"] = str(params["append"])[:MAX_MEMORY_APPEND]
+    if action_type in ("discuss_reply", "discuss_conclude"):
+        if isinstance(params["discussion_id"], bool) or \
+                not isinstance(params["discussion_id"], int):
+            raise ActionInvalid("discussion_id harus integer")
+    if action_type == "discuss_reply":
+        params["body"] = str(params["body"])[:4000]
+    if action_type == "discuss_conclude":
+        params["conclusion"] = str(params["conclusion"])[:4000]
+    if action_type == "start_discussion":
+        if not isinstance(params["participants"], list) or \
+                not all(isinstance(p, str)
+                        for p in params["participants"]):
+            raise ActionInvalid(
+                "participants harus daftar nama divisi")
     return Action(type=action_type, params=params)
 
 

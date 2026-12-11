@@ -71,6 +71,39 @@ function renderAgents(agents) {
   select.innerHTML = agents.map((a) =>
     `<option value="${a.id}">${esc(a.name)} (${esc(a.division)})</option>`).join("");
   if (current) select.value = current;
+  for (const id of ["discussion-participants", "discussion-moderator"]) {
+    const el = $(id);
+    const picked = [...el.selectedOptions].map((o) => o.value);
+    el.innerHTML = agents.map((a) =>
+      `<option value="${a.id}">${esc(a.name)} (${esc(a.division)})</option>`).join("");
+    for (const o of el.options) o.selected = picked.includes(o.value);
+  }
+}
+
+const DISCUSSION_STATUS = {
+  jalan: "Berjalan", kesimpulan: "Menunggu kesimpulan moderator",
+  selesai: "Selesai", ditutup: "Ditutup",
+};
+
+function renderDiscussions(discussions) {
+  const open = discussions.filter(
+    (d) => d.status === "jalan" || d.status === "kesimpulan").length;
+  $("discussions-summary").textContent =
+    open + " diskusi terbuka dari " + discussions.length;
+  $("discussions").innerHTML = discussions.length ? discussions.map((d) => `
+    <article class="goal ${d.status === "selesai" || d.status === "ditutup" ? "goal-done" : ""}">
+      <div class="goal-head"><strong>#${d.id} ${esc(d.topic)}</strong>
+      <span class="muted">${esc(DISCUSSION_STATUS[d.status] || d.status)} · ronde ${d.current_round} dari ${d.rounds}</span></div>
+      <p class="goal-detail">Peserta: ${esc(d.participants.join(", "))} · moderator ${esc(d.moderator)}${d.current_speaker ? " · giliran " + esc(d.current_speaker) : ""}${d.task_id ? " · jadi task #" + d.task_id : ""}</p>
+      ${d.conclusion ? `<p class="goal-detail">Kesimpulan: ${esc(d.conclusion)}</p>` : ""}
+      <div class="approval-actions">
+        <button data-discussion-thread="${d.thread_id}">Lihat transkrip</button>
+        ${d.status === "jalan" || d.status === "kesimpulan" ? `
+        <button data-discussion-wake="${d.id}">Bangunkan giliran</button>
+        <button data-discussion-close="${d.id}" class="danger">Tutup diskusi</button>` : ""}
+      </div>
+    </article>`).join("")
+    : '<p class="muted">Belum ada diskusi. Mulai satu topik, peserta bicara bergiliran, moderator menutup dengan kesimpulan.</p>';
 }
 
 function renderThreads(threads) {
@@ -202,6 +235,8 @@ async function refresh() {
     renderApprovals(approvals.approvals);
     const goals = await api("GET", "/api/goals");
     renderGoals(goals.goals);
+    const discussions = await api("GET", "/api/discussions");
+    renderDiscussions(discussions.discussions);
     const audit = await api("GET", "/api/audit?n=40");
     renderAudit(audit.audit);
     renderExec(status, audit.audit);
@@ -275,6 +310,48 @@ $("brief-form").addEventListener("submit", async (e) => {
   $("brief-body").value = "";
   await refresh();
   openThread(data.thread_id);
+});
+$("new-discussion-toggle").addEventListener("click", () => {
+  $("discussion-form").hidden = !$("discussion-form").hidden;
+});
+$("discussion-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const participants = [...$("discussion-participants").selectedOptions]
+    .map((o) => o.value);
+  const moderator = $("discussion-moderator").value;
+  if (!participants.includes(moderator)) participants.unshift(moderator);
+  $("discussion-error").textContent = "";
+  try {
+    await api("POST", "/api/discussions", {
+      topic: $("discussion-topic").value,
+      participants,
+      moderator,
+      rounds: Number($("discussion-rounds").value),
+    });
+  } catch (_) {
+    $("discussion-error").textContent =
+      "Diskusi gagal dimulai. Cek peserta 2 sampai 6 divisi dan diskusi terbuka maks 3.";
+    return;
+  }
+  $("discussion-form").hidden = true;
+  $("discussion-topic").value = "";
+  refresh();
+});
+$("discussions").addEventListener("click", async (e) => {
+  const threadBtn = e.target.closest("button[data-discussion-thread]");
+  if (threadBtn) { openThread(Number(threadBtn.dataset.discussionThread)); return; }
+  const wakeBtn = e.target.closest("button[data-discussion-wake]");
+  if (wakeBtn) {
+    await api("POST", "/api/discussions/" + wakeBtn.dataset.discussionWake + "/wake", {});
+    refresh();
+    return;
+  }
+  const closeBtn = e.target.closest("button[data-discussion-close]");
+  if (closeBtn) {
+    if (!confirm("Tutup diskusi #" + closeBtn.dataset.discussionClose + "?")) return;
+    await api("POST", "/api/discussions/" + closeBtn.dataset.discussionClose + "/close", {});
+    refresh();
+  }
 });
 $("reply-form").addEventListener("submit", async (e) => {
   e.preventDefault();

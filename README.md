@@ -15,7 +15,11 @@ di sandbox (env bersih, batas keras, kill switch membunuh proses),
 perintah luar allowlist sekali jalan lewat approval Bos, folder
 proyek terdaftar Bos, endpoint MCP manajer Muse (decide approval
 hanya Bos), goals perusahaan, relay digest dan pengingat approval
-ke chat Sofyan.
+ke chat Sofyan, mode diskusi internal antar kepala divisi (peserta
+2 sampai 6, bicara bergiliran 1 sampai 3 ronde, moderator menutup
+dengan kesimpulan yang bisa langsung jadi task; mulai dari UI,
+REST `/api/discussions`, MCP `start_discussion`, atau aksi agent
+`start_discussion`).
 
 Jalan lokal: `python3 server.py` (config di `config.json`, rahasia
 produksi di `config.local.json` yang tidak di-commit). Test:

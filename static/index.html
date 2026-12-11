@@ -77,6 +77,35 @@
       <div id="tasks" class="tasks"></div>
     </section>
 
+    <section aria-labelledby="discussions-title">
+      <div class="section-head">
+        <h2 id="discussions-title">Diskusi antar divisi</h2>
+        <span id="discussions-summary" class="muted"></span>
+        <button id="new-discussion-toggle" type="button">Diskusi baru</button>
+      </div>
+      <form id="discussion-form" class="brief-form" hidden>
+        <label>Topik
+          <input id="discussion-topic" required maxlength="200">
+        </label>
+        <label>Peserta (pilih 2 sampai 6, tahan Ctrl untuk banyak)
+          <select id="discussion-participants" multiple size="6" required></select>
+        </label>
+        <label>Moderator
+          <select id="discussion-moderator" required></select>
+        </label>
+        <label>Ronde bicara
+          <select id="discussion-rounds">
+            <option value="1">1 ronde</option>
+            <option value="2" selected>2 ronde</option>
+            <option value="3">3 ronde</option>
+          </select>
+        </label>
+        <button type="submit">Mulai diskusi</button>
+        <p id="discussion-error" class="error" role="alert"></p>
+      </form>
+      <div id="discussions"></div>
+    </section>
+
     <div class="columns">
       <section aria-labelledby="threads-title">
         <div class="section-head">

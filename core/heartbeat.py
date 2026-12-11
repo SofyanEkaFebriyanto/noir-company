@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 from core import actions as actions_mod
 from core import (approvals, audit, budget, bus, context, digest,
-                  executor, goals, llm, profiles, tasks, tools)
+                  discussions, executor, goals, llm, profiles, tasks,
+                  tools)
 
 WIB = timezone(timedelta(hours=7), "WIB")
 MAX_MEMORY_FILE = 64 * 1024
@@ -197,6 +198,34 @@ class Scheduler:
         except bus.ThreadClosed:
             pass
         self.wake(division, "approval", priority=llm.PRIO_APPROVAL)
+
+    def prompt_discussion_turn(self, discussion_id):
+        """Kirim prompt giliran ke pembicara diskusi saat ini + bangunkan.
+
+        Prompt yang sama tidak ditumpuk: bila prompt diskusi ini masih
+        belum dibaca pembicara, cukup bangunkan dia lagi.
+        """
+        disc = discussions.get(self.conn, discussion_id)
+        if disc is None:
+            return None
+        speaker = discussions.current_speaker(disc)
+        if speaker is None:
+            return None
+        unread = self.conn.execute(
+            "SELECT id FROM messages WHERE thread_id=? AND recipient=? "
+            "AND kind='system' AND read_at IS NULL",
+            (disc["thread_id"], speaker)).fetchone()
+        if unread is None:
+            try:
+                bus.send_message(
+                    self.conn, disc["thread_id"], "system", speaker,
+                    "system", discussions.prompt_for(self.conn, disc),
+                    max_turns=10 ** 9)
+            except bus.ThreadClosed:
+                return None
+        self.wake(speaker, f"giliran diskusi #{discussion_id}",
+                  priority=llm.PRIO_TASK)
+        return speaker
 
     def on_approval_decided(self, approval):
         """Efek keputusan/kedaluwarsa: task terkait + bangunkan peminta."""
@@ -489,6 +518,72 @@ class Scheduler:
             result = tools.run_tool(self.cfg, division, name, args,
                                     conn=self.conn)
             return f"Hasil tool {name}:\n{result[:4000]}"
+        if action.type == "start_discussion":
+            divisions = profiles.list_divisions(self.agents_dir)
+            participants = list(dict.fromkeys(
+                action.params["participants"]))
+            if division not in participants:
+                participants.insert(0, division)
+            unknown = [p for p in participants if p not in divisions]
+            if unknown:
+                return f"Gagal: divisi peserta tidak ada: {unknown}."
+            try:
+                discussion_id, _ = discussions.start(
+                    self.conn, action.params["topic"], participants,
+                    moderator=division,
+                    rounds=action.params.get("rounds"),
+                    created_by=division,
+                    cfg=self.cfg.get("discussion"))
+            except discussions.DiscussionRejected as e:
+                return f"Gagal mulai diskusi: {e}"
+            self.prompt_discussion_turn(discussion_id)
+            return (f"Diskusi #{discussion_id} dimulai, peserta "
+                    f"{', '.join(participants)}. Giliran bicara "
+                    f"berjalan otomatis, kamu menutup sebagai "
+                    f"moderator.")
+        if action.type == "discuss_reply":
+            try:
+                disc, next_speaker = discussions.reply(
+                    self.conn, action.params["discussion_id"], division,
+                    action.params["body"])
+            except discussions.DiscussionRejected as e:
+                return f"Gagal menyampaikan pendapat: {e}"
+            self.prompt_discussion_turn(disc["id"])
+            if disc["status"] == "kesimpulan":
+                return (f"Pendapat tercatat. Semua ronde diskusi "
+                        f"#{disc['id']} selesai, moderator "
+                        f"{disc['moderator']} menutup dengan "
+                        f"kesimpulan.")
+            return (f"Pendapat tercatat di diskusi #{disc['id']}, "
+                    f"giliran pindah ke {next_speaker}.")
+        if action.type == "discuss_conclude":
+            task_owner = action.params.get("task_owner")
+            if task_owner and task_owner not in \
+                    profiles.list_divisions(self.agents_dir):
+                return f"Gagal: divisi task_owner {task_owner!r} tidak ada."
+            try:
+                disc, task_id = discussions.conclude(
+                    self.conn, action.params["discussion_id"], division,
+                    action.params["conclusion"],
+                    task_owner=task_owner,
+                    task_title=action.params.get("task_title"),
+                    task_cfg=self.cfg.get("tasks"))
+            except (discussions.DiscussionRejected,
+                    tasks.TaskRejected) as e:
+                return f"Gagal menutup diskusi: {e}"
+            if task_id:
+                audit.log(self.conn, division, "create_task",
+                          {"task": task_id, "owner": task_owner,
+                           "via": f"diskusi #{disc['id']}"})
+                if task_owner != division:
+                    self.wake(task_owner,
+                              f"task dari diskusi #{disc['id']}",
+                              priority=llm.PRIO_TASK)
+                return (f"Diskusi #{disc['id']} selesai, kesimpulan "
+                        f"tercatat, task #{task_id} dibuat untuk "
+                        f"{task_owner}.")
+            return (f"Diskusi #{disc['id']} selesai, kesimpulan "
+                    f"tercatat untuk Bos.")
         if action.type == "report":
             if not budget.try_consume_message(self.conn, division, bcfg):
                 return "Gagal: budget pesan hari ini habis, laporan ditahan."

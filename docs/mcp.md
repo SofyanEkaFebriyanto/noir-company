@@ -18,6 +18,11 @@ tempel di dokumen. Token Bos hanya di sesi UI Sofyan.
 - `brief_agent` kirim task ke kepala divisi, dia langsung bangun
 - `read_thread`, `list_tasks`, `task_report` pantau kerja
 - `list_approvals` antrian approval, baca saja
+- `start_discussion` mulai diskusi internal antar kepala divisi
+  (peserta bicara bergiliran per ronde, moderator menutup dengan
+  kesimpulan yang bisa jadi task)
+- `list_discussions`, `discussion_report` pantau diskusi dan
+  transkripnya
 
 `decide_approval` hanya terdaftar untuk token Bos. Manajer tidak
 bisa menyetujui approval, kill switch, topup, atau wake agent;

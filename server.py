@@ -7,8 +7,8 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from core import (approvals, audit, auth, budget, bus, db, executor,
-                  goals, heartbeat, llm, mcp, profiles, tasks)
+from core import (approvals, audit, auth, budget, bus, db, discussions,
+                  executor, goals, heartbeat, llm, mcp, profiles, tasks)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -251,6 +251,25 @@ def make_handler(app):
             if path == "/api/goals":
                 return self._send(200, {
                     "goals": goals.list_goals(app.conn)})
+            if path == "/api/discussions":
+                out = []
+                for disc in discussions.list_discussions(app.conn):
+                    disc["current_speaker"] = \
+                        discussions.current_speaker(disc)
+                    out.append(disc)
+                return self._send(200, {"discussions": out})
+            m = re.fullmatch(r"/api/discussions/(\d+)", path)
+            if m:
+                disc = discussions.get(app.conn, int(m.group(1)))
+                if disc is None:
+                    return self._send(404,
+                                      {"error": "diskusi tidak ada"})
+                disc["current_speaker"] = \
+                    discussions.current_speaker(disc)
+                return self._send(200, {
+                    "discussion": disc,
+                    "messages": bus.thread_messages(
+                        app.conn, disc["thread_id"])})
             if path == "/api/audit":
                 try:
                     n = int(parse_qs(parsed.query).get("n", ["50"])[0])
@@ -284,6 +303,64 @@ def make_handler(app):
                 if scope is None:
                     return
                 return self._post_message(path, scope, body)
+            if path == "/api/discussions":
+                scope = self._guard({"bos", "manajer"})
+                if scope is None:
+                    return
+                participants = body.get("participants")
+                divisions = profiles.list_divisions(
+                    app.cfg["agents_dir"])
+                if not isinstance(participants, list) or \
+                        not all(isinstance(p, str)
+                                for p in participants):
+                    return self._send(400, {
+                        "error": "participants harus daftar divisi"})
+                unknown = [p for p in participants
+                           if p not in divisions]
+                if unknown:
+                    return self._send(400, {
+                        "error": f"divisi peserta tidak ada: {unknown}"})
+                moderator = body.get("moderator")
+                if moderator is not None and moderator not in divisions:
+                    return self._send(400,
+                                      {"error": "moderator tidak ada"})
+                try:
+                    discussion_id, _ = discussions.start(
+                        app.conn, body.get("topic", ""), participants,
+                        moderator=moderator,
+                        rounds=body.get("rounds"),
+                        created_by=scope,
+                        cfg=app.cfg.get("discussion"))
+                except discussions.DiscussionRejected as e:
+                    return self._send(400, {"error": str(e)})
+                speaker = app.scheduler.prompt_discussion_turn(
+                    discussion_id)
+                return self._send(201, {
+                    "discussion_id": discussion_id,
+                    "current_speaker": speaker})
+            m = re.fullmatch(r"/api/discussions/(\d+)/(close|wake)",
+                             path)
+            if m:
+                scope = self._guard({"bos", "manajer"})
+                if scope is None:
+                    return
+                discussion_id = int(m.group(1))
+                if m.group(2) == "wake":
+                    speaker = app.scheduler.prompt_discussion_turn(
+                        discussion_id)
+                    if speaker is None:
+                        return self._send(409, {
+                            "error": "diskusi tidak ada atau sudah "
+                                     "tidak berjalan"})
+                    return self._send(200, {
+                        "discussion_id": discussion_id,
+                        "current_speaker": speaker})
+                try:
+                    disc = discussions.close(
+                        app.conn, discussion_id, scope)
+                except discussions.DiscussionRejected as e:
+                    return self._send(409, {"error": str(e)})
+                return self._send(200, {"discussion": disc})
             if path == "/api/goals":
                 scope = self._guard({"bos", "manajer"})
                 if scope is None:

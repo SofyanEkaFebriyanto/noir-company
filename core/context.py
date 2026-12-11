@@ -17,6 +17,12 @@ Jawab HANYA dengan satu blok JSON aksi, tanpa teks lain:
   run_command args: {"argv":["python3","work/<divisimu>/script.py"]} tanpa shell, cwd folder divisimu, timeout 60 detik. Perintah di luar allowlist Bos ditolak; bila memang perlu, minta request_approval dengan field "command":{"argv":[...],"cwd":"work/<divisimu>"} lalu jalankan ulang dengan "approval_id" setelah disetujui. Argv approval ditafsirkan relatif cwd persis seperti tertulis.
 - Minta persetujuan Bos untuk langkah yang menyentuh uang, kirim keluar, hapus data, atau data pelanggan:
   {"action":"request_approval","kind":"uang|kirim_keluar|hapus|data_pelanggan","title":"<judul>","detail":"<rencana persisnya>","recommendation":"<rekomendasimu>","task_id":<id atau null>}
+- Mulai diskusi internal dengan kepala divisi lain (kamu moderatornya, peserta bicara bergiliran per ronde, kamu menutup dengan kesimpulan):
+  {"action":"start_discussion","topic":"<topik>","participants":["<divisimu>","<divisi lain>"],"rounds":2}
+- Sampaikan pendapat saat giliran diskusimu tiba (prompt sistem menyebut discussion_id-nya):
+  {"action":"discuss_reply","discussion_id":<id>,"body":"<pendapatmu>"}
+- Tutup diskusi sebagai moderator setelah semua ronde selesai (task_owner dan task_title opsional, isi bila ada tindak lanjut nyata):
+  {"action":"discuss_conclude","discussion_id":<id>,"conclusion":"<kesimpulan dan keputusan>","task_owner":"<divisi atau null>","task_title":"<judul task atau null>"}
 - Catat ke memory pribadimu:
   {"action":"update_memory","append":"<catatan singkat>"}
 - Tidur (tidak ada kerjaan berguna saat ini):

@@ -6,7 +6,7 @@ jadi manajer tidak bisa melewati gerbang approval lewat MCP.
 """
 import json
 
-from core import approvals, audit, bus, llm, profiles, tasks
+from core import approvals, audit, bus, discussions, llm, profiles, tasks
 
 PROTOCOL_VERSION = "2025-03-26"
 
@@ -29,6 +29,17 @@ _TOOLS = [
     ("task_report", "Laporan satu task beserta audit terkait.",
      {"task_id": {"type": "integer"}}),
     ("list_approvals", "Antrian approval (baca saja).", {}),
+    ("start_discussion", "Mulai diskusi internal antar kepala "
+     "divisi: peserta bicara bergiliran per ronde, moderator "
+     "menutup dengan kesimpulan yang bisa jadi task.",
+     {"topic": {"type": "string"},
+      "participants": {"type": "array", "items": {"type": "string"}},
+      "moderator": {"type": "string"},
+      "rounds": {"type": "integer"}}),
+    ("list_discussions", "Daftar diskusi internal beserta status "
+     "dan giliran bicara saat ini.", {}),
+    ("discussion_report", "Satu diskusi beserta transkripnya.",
+     {"discussion_id": {"type": "integer"}}),
     ("decide_approval", "Setuju/tolak approval. Hanya Bos.",
      {"approval_id": {"type": "integer"},
       "decision": {"type": "string"}, "note": {"type": "string"}}),
@@ -209,6 +220,46 @@ def _dispatch(app, scope, name, args):
         return report
     if name == "list_approvals":
         return {"approvals": approvals.list_recent(conn)}
+    if name == "start_discussion":
+        participants = args.get("participants")
+        if not isinstance(participants, list) or \
+                not all(isinstance(p, str) for p in participants):
+            raise _ToolError("participants harus daftar nama divisi")
+        for p in participants:
+            _require_division(app, p)
+        moderator = _str_arg(args, "moderator")
+        if moderator is not None:
+            _require_division(app, moderator)
+        rounds = args.get("rounds")
+        if rounds is not None and (isinstance(rounds, bool)
+                                   or not isinstance(rounds, int)):
+            raise _ToolError("rounds harus integer")
+        try:
+            discussion_id, _ = discussions.start(
+                conn, _str_arg(args, "topic", required=True),
+                participants, moderator=moderator, rounds=rounds,
+                created_by=scope, cfg=app.cfg.get("discussion"))
+        except discussions.DiscussionRejected as e:
+            raise _ToolError(str(e))
+        speaker = app.scheduler.prompt_discussion_turn(discussion_id)
+        return {"discussion_id": discussion_id,
+                "current_speaker": speaker}
+    if name == "list_discussions":
+        out = []
+        for disc in discussions.list_discussions(conn):
+            disc["current_speaker"] = discussions.current_speaker(disc)
+            out.append(disc)
+        return {"discussions": out}
+    if name == "discussion_report":
+        disc = discussions.get(
+            conn, _int_arg(args, "discussion_id"))
+        if disc is None:
+            raise _ToolError(
+                f"diskusi {args.get('discussion_id')} tidak ada")
+        disc["current_speaker"] = discussions.current_speaker(disc)
+        return {"discussion": disc,
+                "messages": bus.thread_messages(
+                    conn, disc["thread_id"])}
     if name == "decide_approval":
         # scope bos sudah dijamin daftar tool; cek ulang sebagai pagar
         if scope != "bos":
