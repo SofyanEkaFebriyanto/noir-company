@@ -172,6 +172,43 @@ def start_brief(conn, text, agents_dir, created_by="bos", cfg=None):
     return discussion_id, plan
 
 
+def external_candidates(agents_dir, cfg):
+    """Kandidat planner dari akun Muse terdaftar (token divisi ada)."""
+    registered = set(
+        ((cfg or {}).get("auth", {}) or {}).get(
+            "division_token_hashes") or {})
+    out = []
+    for div in profiles.list_divisions(agents_dir):
+        if div not in registered:
+            continue
+        try:
+            profile = profiles.load_profile(agents_dir, div)
+        except Exception:
+            continue
+        skills_text = " ".join(profile.skills.values())
+        out.append({
+            "division": div,
+            "name": profile.name,
+            "active": True,
+            "profile_text": f"{profile.identity} {profile.soul} "
+                            f"{skills_text}",
+        })
+    return out
+
+
+def start_external_brief(conn, text, agents_dir, created_by="bos",
+                         cfg=None):
+    """Brief Telegram -> diskusi antar-Muse. Pemanggil TIDAK memanggil
+    prompt_discussion_turn (tidak ada lane internal yang dibangunkan)."""
+    plan = plan_brief(text, external_candidates(agents_dir, cfg), cfg)
+    discussion_id, _ = start(
+        conn, str(text).strip(), plan["participants"],
+        moderator=plan["moderator"], rounds=plan["rounds"],
+        created_by=created_by, cfg=cfg, brief_mode=True,
+        external_mode=True)
+    return discussion_id, plan
+
+
 def _row(r):
     if not r:
         return None

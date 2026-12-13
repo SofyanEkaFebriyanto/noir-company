@@ -62,5 +62,50 @@ class TestExternalSchema(unittest.TestCase):
             self.assertEqual(disc["brief_mode"], 1)
 
 
+class TestExternalPlanner(unittest.TestCase):
+    def _agents(self, d):
+        agents = os.path.join(d, "agents")
+        for div, name, ident in [
+                ("research", "Sinta", "Riset tren teknologi AI"),
+                ("marketing", "Nadia", "Konten branding"),
+                ("product", "Laras", "Prioritas goal"),
+                ("finance", "Faris", "Saham emas")]:
+            os.makedirs(os.path.join(agents, div))
+            open(os.path.join(agents, div, "IDENTITY.md"), "w").write(
+                f"# {name}\n{ident}")
+            open(os.path.join(agents, div, "SOUL.md"), "w").write("x")
+            open(os.path.join(agents, div, "MEMORY.md"), "w").write("")
+            json.dump({"name": name}, open(os.path.join(
+                agents, div, "agent.json"), "w"))
+        return agents
+
+    def test_candidates_only_registered_accounts(self):
+        with tempfile.TemporaryDirectory() as d:
+            agents = self._agents(d)
+            cfg = {"auth": {"division_token_hashes": {
+                "research": "h1", "marketing": "h2", "product": "h3"}}}
+            cands = discussions.external_candidates(agents, cfg)
+            self.assertEqual(
+                sorted(c["division"] for c in cands),
+                ["marketing", "product", "research"])
+            self.assertTrue(all(c["active"] for c in cands))
+
+    def test_start_external_brief_records_flags(self):
+        with tempfile.TemporaryDirectory() as d:
+            agents = self._agents(d)
+            conn = db.connect(os.path.join(d, "t.db"))
+            db.init_schema(conn)
+            cfg = {"auth": {"division_token_hashes": {
+                "research": "h1", "marketing": "h2", "product": "h3"}}}
+            did, plan = discussions.start_external_brief(
+                conn, "riset tren AI untuk konten", agents,
+                created_by="bos", cfg=cfg)
+            self.assertEqual(plan["moderator"], "product")
+            disc = discussions.get(conn, did)
+            self.assertEqual(
+                (disc["brief_mode"], disc["external_mode"]), (1, 1))
+            self.assertNotIn("finance", disc["participants"])
+
+
 if __name__ == "__main__":
     unittest.main()
