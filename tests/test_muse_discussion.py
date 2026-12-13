@@ -1,4 +1,4 @@
-import unittest, tempfile, os, json
+import unittest, tempfile, os, json, threading
 from core import auth, bus, db, discussions, tasks
 
 
@@ -180,6 +180,63 @@ class TestMuseTools(MuseBase):
             "task_id": tid, "status": "selesai", "result": "beres"},
             token="tok-marketing")
         self.assertFalse(is_err)
+
+
+class TestDiscussionWait(MuseBase):
+    def _wait_async(self, token, timeout_s=10):
+        box = {}
+
+        def run():
+            box["is_err"], box["out"] = self.tool_result(
+                "discussion_wait", {"timeout_s": timeout_s}, token=token)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t, box
+
+    def test_wait_timeout(self):
+        is_err, out = self.tool_result(
+            "discussion_wait", {"timeout_s": 1}, token="tok-research")
+        self.assertFalse(is_err)
+        self.assertEqual(out["event"], "timeout")
+
+    def test_wait_returns_your_turn(self):
+        did = self.open_discussion()
+        t, box = self._wait_async("tok-research")
+        t.join(15)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(box["out"]["event"], "your_turn")
+        self.assertEqual(box["out"]["discussion_id"], did)
+        self.assertEqual(box["out"]["phase"], "proposal")
+
+    def test_second_wait_rejected_already_waiting(self):
+        # Server uji berjalan in-process: tunggu waiter pertama benar-
+        # benar terdaftar di registry sebelum memprobe. Tanpa ini,
+        # panggilan probe bisa memenangkan race menjadi waiter pertama
+        # dan waiter asli yang justru ditolak (flake yang ditemukan
+        # saat eksekusi plan).
+        from core import mcp as mcp_mod
+        did = self.open_discussion()
+        t, box = self._wait_async("tok-marketing", timeout_s=25)
+        for _ in range(100):
+            if "marketing" in mcp_mod._WAITING:
+                break
+            import time as _time
+            _time.sleep(0.05)
+        self.assertIn("marketing", mcp_mod._WAITING)
+        code, data = self.call("POST", "/mcp", token="tok-marketing",
+                               body={"jsonrpc": "2.0", "id": 9,
+                                     "method": "tools/call",
+                                     "params": {"name": "discussion_wait",
+                                              "arguments": {"timeout_s": 1}}})
+        text = data["result"]["content"][0]["text"]
+        self.assertIn("already_waiting", text)
+        is_err, _ = self.tool_result("discussion_speak", {
+            "discussion_id": did, "body": "usul riset"},
+            token="tok-research")
+        self.assertFalse(is_err)
+        t.join(15)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(box["out"]["event"], "your_turn")
 
 
 if __name__ == "__main__":

@@ -301,6 +301,7 @@ def make_handler(app):
         def _post(self):
             path = urlparse(self.path).path.rstrip("/") or "/"
             if path == "/mcp":
+                self.connection.settimeout(120)
                 return self._post_mcp()
             body = self._body()
             if body is None:

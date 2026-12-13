@@ -5,6 +5,8 @@ menentukan daftar tool: decide_approval hanya terdaftar untuk Bos,
 jadi manajer tidak bisa melewati gerbang approval lewat MCP.
 """
 import json
+import threading
+import time
 
 from core import approvals, audit, bus, discussions, llm, profiles, tasks
 
@@ -57,6 +59,9 @@ _TOOLS = [
       "conclusion": {"type": "string"},
       "task_owner": {"type": "string"},
       "task_title": {"type": "string"}}),
+    ("discussion_wait", "Tunggu giliran bicara / task / review untuk "
+     "divisimu (long-poll). timeout_s default 25 maks 50.",
+     {"timeout_s": {"type": "integer"}}),
     ("my_tasks", "Task yang ditugaskan ke divisimu.", {}),
     ("task_update", "Ubah status + result task milik divisimu.",
      {"task_id": {"type": "integer"}, "status": {"type": "string"},
@@ -67,7 +72,98 @@ _TOOLS = [
 ]
 _BOS_ONLY = {"decide_approval"}
 _DIVISION_TOOLS = {"discussion_speak", "discussion_read",
-                   "discussion_conclude", "my_tasks", "task_update"}
+                   "discussion_conclude", "discussion_wait",
+                   "my_tasks", "task_update"}
+
+_WAITING = set()
+_WAITING_LOCK = threading.Lock()
+
+
+def _kv_get(conn, key):
+    row = conn.execute(
+        "SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def _kv_set(conn, key, value):
+    conn.execute(
+        "INSERT INTO kv(key,value) VALUES(?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=?",
+        (key, value, value))
+    conn.commit()
+
+
+def _pending_event(app, division):
+    conn = app.conn
+    discs = [d for d in discussions.list_discussions(conn, limit=50)
+             if d.get("external_mode")]
+    # 1) review untuk moderator
+    for disc in discs:
+        if disc["moderator"] != division:
+            continue
+        pending = _kv_get(conn, f"disc_review_pending:{disc['id']}")
+        if pending:
+            _kv_set(conn, f"disc_review_pending:{disc['id']}", "")
+            count = int(_kv_get(conn, f"disc_review_count:{disc['id']}")
+                        or 0)
+            return {"event": "review_requested",
+                    "discussion_id": disc["id"], "final": count >= 1,
+                    "brief": disc["topic"],
+                    "task": tasks.get(conn, int(pending))}
+    # 2) giliran bicara
+    for disc in discs:
+        if division not in disc["participants"]:
+            continue
+        if disc["status"] == "jalan" and \
+                discussions.current_speaker(disc) == division:
+            phase = "kritik" if disc["current_round"] > 1 else "proposal"
+            return {"event": "your_turn", "discussion_id": disc["id"],
+                    "phase": phase,
+                    "prompt": discussions.prompt_for(conn, disc)}
+        if disc["status"] == "kesimpulan" and \
+                discussions.current_speaker(disc) == division:
+            return {"event": "your_turn", "discussion_id": disc["id"],
+                    "phase": "kesimpulan",
+                    "prompt": discussions.prompt_for(conn, disc)}
+    # 3) task diskusi eksternal untuk saya
+    for task in tasks.list_tasks(conn, owner=division):
+        if task["status"] in ("baru", "jalan"):
+            disc = discussions.get_by_task(conn, task["id"])
+            if disc and disc.get("external_mode"):
+                return {"event": "task_assigned",
+                        "discussion_id": disc["id"], "task": task}
+    # 4) diskusi yang saya ikuti selesai (sekali per divisi per diskusi)
+    for disc in discs:
+        if division not in disc["participants"]:
+            continue
+        if disc["status"] in ("selesai", "ditutup"):
+            seen = f"disc_seen:{disc['id']}:{division}"
+            if not _kv_get(conn, seen):
+                _kv_set(conn, seen, "1")
+                return {"event": "concluded",
+                        "discussion_id": disc["id"],
+                        "conclusion": disc.get("conclusion")}
+    return None
+
+
+def wait_event(app, division, timeout_s):
+    with _WAITING_LOCK:
+        if division in _WAITING:
+            raise _ToolError(
+                "already_waiting: satu wait aktif per divisi")
+        _WAITING.add(division)
+    try:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            event = _pending_event(app, division)
+            if event:
+                return event
+            if time.monotonic() >= deadline:
+                return {"event": "timeout", "timeout_s": timeout_s}
+            time.sleep(0.25)
+    finally:
+        with _WAITING_LOCK:
+            _WAITING.discard(division)
 
 
 def _division_of(scope):
@@ -202,6 +298,13 @@ def _dispatch(app, scope, name, args):
     conn = app.conn
     division = _division_of(scope)
     if division is not None:
+        if name == "discussion_wait":
+            timeout_s = args.get("timeout_s", 25)
+            if isinstance(timeout_s, bool) \
+                    or not isinstance(timeout_s, int) \
+                    or not 1 <= timeout_s <= 50:
+                raise _ToolError("timeout_s harus integer 1..50")
+            return wait_event(app, division, timeout_s)
         if name == "discussion_speak":
             disc_id = _int_arg(args, "discussion_id")
             body = _str_arg(args, "body", required=True)
