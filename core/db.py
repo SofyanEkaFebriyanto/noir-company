@@ -112,6 +112,7 @@ DEFAULT_CONFIG = {
     "telegram": {"enabled": False,
                  "bot_token_env": "NC_TELEGRAM_BOT_TOKEN",
                  "allowed_chat_ids": [], "owner_user_ids": [],
+                 "plain_discussion_chat_ids": [],
                  "poll_timeout_s": 25},
     "deny_paths": [
         "*credentials*", "*.env*", "*secret*", "*token*",

@@ -144,8 +144,9 @@ HELP_TEXT = (
     "/status — ringkasan: diskusi terbuka, approval menunggu, "
     "kill switch\n"
     "/help — bantuan ini\n\n"
-    "Pesan biasa tidak memicu apa pun. Approval dan kill switch "
-    "hanya lewat dashboard token Bos.")
+    "Di grup khusus perusahaan, pesan biasa langsung membuka diskusi "
+    "antar-Muse. Di grup lain pesan biasa diabaikan. Approval dan "
+    "kill switch hanya lewat dashboard token Bos.")
 
 
 class TelegramGateway:
@@ -158,6 +159,9 @@ class TelegramGateway:
             int(x) for x in (self.cfg.get("allowed_chat_ids") or [])}
         self.owner_user_ids = {
             int(x) for x in (self.cfg.get("owner_user_ids") or [])}
+        self.plain_chat_ids = {
+            int(x) for x in
+            (self.cfg.get("plain_discussion_chat_ids") or [])}
         self.poll_timeout = int(self.cfg.get("poll_timeout_s", 25))
         self._stopped = threading.Event()
         self._thread = None
@@ -264,7 +268,9 @@ class TelegramGateway:
             return
         cmd = parse_command(text, self._targets)
         if cmd is None:
-            return  # pesan biasa: diam, tidak membakar budget
+            if chat_id in self.plain_chat_ids:
+                self._handle_external_brief(chat_id, text)
+            return  # pesan biasa di chat lain: diam
         kind = cmd["kind"]
         if kind == "help":
             self._reply(chat_id, HELP_TEXT)
@@ -309,6 +315,38 @@ class TelegramGateway:
             f"peserta: {names}. Moderator: "
             f"{self._labels.get(plan['moderator'], plan['moderator'])}. "
             f"Pembicara pertama: {speaker}.")
+
+    def _handle_external_brief(self, chat_id, text):
+        brief = str(text or "").strip()
+        if not brief:
+            return
+        cfg = {**(self.app.cfg.get("discussion") or {}),
+               "auth": self.app.cfg.get("auth", {})}
+        try:
+            discussion_id, plan = discussions.start_external_brief(
+                self.conn, brief, self.app.cfg["agents_dir"],
+                created_by="bos", cfg=cfg)
+        except discussions.DiscussionRejected as e:
+            self._reply(chat_id, f"Brief ditolak: {e}")
+            return
+        disc = discussions.get(self.conn, discussion_id)
+        self.links.setdefault(str(chat_id), []).append({
+            "discussion_id": discussion_id,
+            "thread_id": disc["thread_id"],
+            "cursor": 0,
+            "tasks_announced": [],
+            "final_cursor": 0,
+        })
+        self._save_state()
+        names = ", ".join(
+            f"{self._labels.get(d, d)} ({d})"
+            for d in plan["participants"])
+        self._reply(
+            chat_id,
+            f"Diskusi eksternal #{discussion_id} dibuka — peserta: "
+            f"{names}. Moderator: "
+            f"{self._labels.get(plan['moderator'], plan['moderator'])}. "
+            f"Tiap Muse mengambil gilirannya via MCP.")
 
     def _handle_task(self, chat_id, cmd):
         division = cmd.get("division")
@@ -401,6 +439,18 @@ class TelegramGateway:
                             f"Task #{task_id} {task['status']}: "
                             f"{task['title']}"
                             + (f"\n{result}" if result else ""))
+                if disc.get("external_mode"):
+                    row = self.conn.execute(
+                        "SELECT * FROM messages WHERE kind='report' "
+                        "AND sender=? AND body LIKE ? AND id>? "
+                        "ORDER BY id LIMIT 1",
+                        (disc["moderator"],
+                         f"[diskusi#{disc['id']} final]%",
+                         int(link.get("final_cursor", 0)))).fetchone()
+                    if row:
+                        link["final_cursor"] = row["id"]
+                        changed = True
+                        self._reply(chat_id, row["body"])
         if changed:
             self._save_state()
 

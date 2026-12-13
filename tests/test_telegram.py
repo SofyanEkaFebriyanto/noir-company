@@ -31,7 +31,7 @@ class FakeClient:
         return [t for _, t in self.sent]
 
 
-def make_gateway(d):
+def make_gateway(d, plain=False):
     agents = os.path.join(d, "agents")
     for div, name in [("marketing", "Nadia"), ("research", "Sinta"),
                       ("product", "Laras")]:
@@ -48,12 +48,15 @@ def make_gateway(d):
     cfg = db.load_config("/nonexistent")
     cfg["agents_dir"] = agents
     cfg["company_root"] = d
+    cfg["auth"]["division_token_hashes"] = {
+        "marketing": "h", "research": "h", "product": "h"}
     q = llm.LLMQueue(cfg, conn, backoff=[0, 0, 0])
     sched = heartbeat.Scheduler(conn, cfg, q, agents, "POLICY TEST")
     app = SimpleNamespace(conn=conn, cfg=cfg, scheduler=sched)
     fake = FakeClient()
     gw = telegram.TelegramGateway(app, fake, {
         "allowed_chat_ids": [CHAT], "owner_user_ids": [OWNER],
+        "plain_discussion_chat_ids": [CHAT] if plain else [],
         "poll_timeout_s": 0})
     return conn, sched, fake, gw
 
@@ -168,6 +171,38 @@ class TestTelegramGateway(unittest.TestCase):
             texts = fake.texts()
             self.assertTrue(any("Kill switch" in t for t in texts))
             self.assertTrue(any("/brief <teks>" in t for t in texts))
+
+
+    def test_plain_chat_opens_external_discussion(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn, sched, fake, gw = make_gateway(d, plain=True)
+            fake.updates = [upd(1, "hari ini rencana update apa di instagram")]
+            gw.poll_once()
+            discs = discussions.list_discussions(conn)
+            self.assertEqual(len(discs), 1)
+            self.assertEqual(discs[0]["external_mode"], 1)
+            msgs = bus.thread_messages(conn, discs[0]["thread_id"])
+            self.assertFalse(any(m["kind"] == "system" for m in msgs))
+            self.assertTrue(any(
+                "Diskusi eksternal #1 dibuka" in t for t in fake.texts()))
+
+    def test_final_report_posted_to_group(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn, sched, fake, gw = make_gateway(d, plain=True)
+            fake.updates = [upd(1, "riset tren AI")]
+            gw.poll_once()
+            disc = discussions.list_discussions(conn)[0]
+            thread_id = sched._report_thread(disc["moderator"])
+            bus.send_message(
+                conn, thread_id, disc["moderator"], "bos", "report",
+                f"[diskusi#{disc['id']} final]\nfinal beres",
+                max_turns=12)
+            gw.poll_once()
+            self.assertTrue(any(
+                "final beres" in t for t in fake.texts()))
+            n = len(fake.sent)
+            gw.poll_once()
+            self.assertEqual(len(fake.sent), n)
 
 
 if __name__ == "__main__":
