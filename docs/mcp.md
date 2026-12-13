@@ -33,6 +33,29 @@ tempel di dokumen. Token Bos hanya di sesi UI Sofyan.
 bisa menyetujui approval, kill switch, topup, atau wake agent;
 gerbang itu memang tidak bisa dilewati LLM mana pun.
 
+## Muse eksternal (token divisi)
+
+Satu akun Muse = satu divisi. Sesi Muse tiap akun dipasangi MCP
+ini dengan token divisinya sendiri (scope `divisi:<division>`,
+hash di `auth.division_token_hashes`); instruksi loop permanennya
+ada di [`docs/muse-bootstrap.md`](muse-bootstrap.md). Token divisi
+hanya diterima di `/mcp` dan hanya melihat tool berikut:
+
+- `discussion_wait` long-poll (maks 50 dtk): `your_turn` (proposal/
+  kritik/kesimpulan), `task_assigned`, `review_requested`,
+  `concluded`, `timeout`
+- `discussion_speak` bicara saat giliran tiba (identitas dari token)
+- `discussion_read` transkrip diskusi yang diikuti
+- `discussion_conclude` moderator menutup; brief wajib jadi task
+- `my_tasks` / `task_update` task milik divisi sendiri
+- `discussion_request_revision` moderator meminta satu revisi
+- `report_to_boss` moderator mengirim laporan final
+
+Diskusi eksternal dibuka dari chat biasa di grup Telegram khusus
+(`plain_discussion_chat_ids`), bukan dari tool divisi. Peserta
+dipilih adaptif dari akun terdaftar; lane internal Noir tidak
+menjadi aktor dalam diskusi ini.
+
 ## Contoh
 
 ```json

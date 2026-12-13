@@ -6,6 +6,28 @@ this project adheres to semantic versioning from v1.0.0 onward.
 
 ## [Unreleased]
 
+### Added — Diskusi Eksternal Antar-Muse via MCP Hub
+
+- Scope token per divisi (`divisi:<division>`, hash di
+  `auth.division_token_hashes`): satu akun Muse = satu divisi, loop
+  sendiri via MCP. Token divisi hanya diterima di `/mcp`, tidak ada
+  jalan ke approval/kill/topup.
+- Tool MCP divisi: `discussion_wait` (long-poll maks 50 dtk; event
+  `your_turn`/`task_assigned`/`review_requested`/`concluded`/
+  `timeout`, satu waiter aktif per divisi), `discussion_speak`,
+  `discussion_read`, `discussion_conclude`, `my_tasks`,
+  `task_update`, `discussion_request_revision`, `report_to_boss`.
+  Identitas aktor selalu dari token; giliran dan kepemilikan task
+  ditegakkan server.
+- Diskusi `external_mode`: peserta dipilih adaptif dari akun Muse
+  terdaftar (bukan divisi aktif lane); lane internal tidak menjadi
+  aktor dan tidak dibangunkan. Penyelesaian task memicu review
+  moderator sebagai event MCP (maks 1x revisi, tertaut balik).
+- Telegram: pesan biasa owner di `plain_discussion_chat_ids`
+  membuka diskusi eksternal; laporan final moderator terposting
+  ke grup. Setup sesi Muse: `docs/muse-bootstrap.md`.
+  Spec: `docs/superpowers/specs/2026-12-13-noir-muse-mcp-discussion-design.md`.
+
 ### Added — Brief Perusahaan (diskusi adaptif otomatis)
 
 - Bos cukup memberi satu brief: `POST /api/briefs`, MCP `brief_company`,

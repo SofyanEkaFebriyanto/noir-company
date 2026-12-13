@@ -299,5 +299,80 @@ class TestExternalReview(unittest.TestCase):
                 q.stop()
 
 
+class TestMuseEndToEnd(MuseBase):
+    def test_two_fake_muses_full_loop(self):
+        """Dua klien palsu berperan sebagai dua akun Muse: loop
+        wait->speak/conclude->task->review->final sampai tuntas."""
+        did = self.open_discussion()
+        done = {"research": False, "marketing": False}
+        errors = []
+
+        def muse(division, token):
+            try:
+                for _ in range(60):
+                    is_err, ev = self.tool_result(
+                        "discussion_wait", {"timeout_s": 5}, token=token)
+                    if is_err:
+                        errors.append((division, ev))
+                        return
+                    kind = ev.get("event")
+                    if kind == "your_turn":
+                        if ev.get("phase") == "kesimpulan":
+                            self.tool_result("discussion_conclude", {
+                                "discussion_id": did,
+                                "conclusion": "marketing draft konten",
+                                "task_owner": "marketing",
+                                "task_title": "Draft konten"},
+                                token=token)
+                        else:
+                            self.tool_result("discussion_speak", {
+                                "discussion_id": did,
+                                "body": f"pendapat {division}"},
+                                token=token)
+                    elif kind == "task_assigned":
+                        tid = ev["task"]["id"]
+                        self.tool_result("task_update", {
+                            "task_id": tid, "status": "selesai",
+                            "result": "draft beres"}, token=token)
+                    elif kind == "review_requested":
+                        if ev.get("final"):
+                            self.tool_result("report_to_boss", {
+                                "discussion_id": did,
+                                "body": "final: draft selesai"},
+                                token=token)
+                        else:
+                            self.tool_result("report_to_boss", {
+                                "discussion_id": did,
+                                "body": "final: draft memenuhi brief"},
+                                token=token)
+                        done[division] = True
+                        return
+                    elif kind == "concluded":
+                        if division != "research":
+                            done[division] = True
+                            return
+                errors.append((division, "loop habis"))
+            except Exception as e:
+                errors.append((division, str(e)))
+
+        threads = [
+            threading.Thread(target=muse,
+                             args=("research", "tok-research"),
+                             daemon=True),
+            threading.Thread(target=muse,
+                             args=("marketing", "tok-marketing"),
+                             daemon=True),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        self.assertEqual(errors, [])
+        self.assertTrue(all(done.values()), done)
+        disc = discussions.get(self.app.conn, did)
+        self.assertEqual(disc["status"], "selesai")
+        self.assertIsNotNone(disc["task_id"])
+
+
 if __name__ == "__main__":
     unittest.main()
