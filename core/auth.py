@@ -11,7 +11,7 @@ def hash_token(token):
 
 
 def check(cfg, header_value):
-    """Kembalikan scope 'bos'/'manajer' atau None dari header Authorization."""
+    """Kembalikan 'bos'/'manajer'/'divisi:<divisi>' atau None."""
     if not header_value or not header_value.startswith("Bearer "):
         return None
     digest = hash_token(header_value[7:].strip())
@@ -22,6 +22,10 @@ def check(cfg, header_value):
         return "bos"
     if manager and hmac.compare_digest(digest, manager):
         return "manajer"
+    divisions = auth_cfg.get("division_token_hashes") or {}
+    for division, expected in divisions.items():
+        if expected and hmac.compare_digest(digest, expected):
+            return f"divisi:{division}"
     return None
 
 

@@ -93,6 +93,7 @@ DEFAULT_CONFIG = {
     "auth": {
         "bos_token_hash": "",
         "manager_token_hash": "",
+        "division_token_hashes": {},
         "rate_limit_per_minute": 120,
     },
     "lanes": {},
