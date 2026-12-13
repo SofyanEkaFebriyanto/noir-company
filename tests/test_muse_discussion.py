@@ -158,6 +158,36 @@ class TestMuseTools(MuseBase):
         self.assertFalse(is_err)
         self.assertIsNotNone(out["task_id"])
 
+    def test_revision_and_report_over_mcp(self):
+        did = self.open_discussion()
+        self.tool_result("discussion_speak", {
+            "discussion_id": did, "body": "usul"}, token="tok-research")
+        self.tool_result("discussion_speak", {
+            "discussion_id": did, "body": "siap"}, token="tok-marketing")
+        is_err, out = self.tool_result("discussion_conclude", {
+            "discussion_id": did, "conclusion": "marketing draft",
+            "task_owner": "marketing", "task_title": "Draft"},
+            token="tok-research")
+        self.assertFalse(is_err)
+        tid = out["task_id"]
+        is_err, _ = self.tool_result("task_update", {
+            "task_id": tid, "status": "selesai", "result": "beres"},
+            token="tok-marketing")
+        self.assertFalse(is_err)
+        is_err, out = self.tool_result("discussion_request_revision", {
+            "discussion_id": did, "title": "Perbaiki draft",
+            "description": "tambah sumber"}, token="tok-research")
+        self.assertFalse(is_err)
+        disc = discussions.get(self.app.conn, did)
+        self.assertEqual(disc["review_task_id"], out["task_id"])
+        is_err, out = self.tool_result("report_to_boss", {
+            "discussion_id": did, "body": "final beres"},
+            token="tok-research")
+        self.assertFalse(is_err)
+        msgs = bus.thread_messages(self.app.conn, out["thread_id"])
+        self.assertTrue(any(
+            f"[diskusi#{did} final]" in m["body"] for m in msgs))
+
     def test_my_tasks_and_task_update_owner_only(self):
         did = self.open_discussion()
         discussions.reply(self.app.conn, did, "research", "usul")
@@ -237,6 +267,36 @@ class TestDiscussionWait(MuseBase):
         t.join(15)
         self.assertFalse(t.is_alive())
         self.assertEqual(box["out"]["event"], "your_turn")
+
+
+class TestExternalReview(unittest.TestCase):
+    def test_external_completion_sets_pending_not_internal_inbox(self):
+        with tempfile.TemporaryDirectory() as d:
+            from tests.test_discussions import make_company
+            conn, q, sched = make_company(d, [])
+            try:
+                did, _ = discussions.start(
+                    conn, "Brief eksternal", ["marketing", "research"],
+                    moderator="marketing", rounds=1, created_by="bos",
+                    brief_mode=True, external_mode=True)
+                discussions.reply(conn, did, "marketing", "usul")
+                discussions.reply(conn, did, "research", "data")
+                _, tid = discussions.conclude(
+                    conn, did, "marketing", "keputusan",
+                    task_owner="research", task_title="Kerjakan")
+                done = tasks.update(conn, tid, "research",
+                                    status="selesai", result="beres")
+                self.assertEqual(
+                    sched._maybe_review_discussion_result(done), did)
+                pending = conn.execute(
+                    "SELECT value FROM kv WHERE key=?",
+                    (f"disc_review_pending:{did}",)).fetchone()
+                self.assertEqual(pending["value"], str(tid))
+                bodies = [m["body"] for m in bus.inbox(conn, "marketing")]
+                self.assertFalse(any(
+                    "Review hasil diskusi" in b for b in bodies))
+            finally:
+                q.stop()
 
 
 if __name__ == "__main__":

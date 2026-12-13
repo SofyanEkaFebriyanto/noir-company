@@ -490,6 +490,30 @@ class Scheduler:
         disc = discussions.get_by_task(self.conn, task["id"])
         if not disc or not disc.get("brief_mode"):
             return None
+        if disc.get("external_mode"):
+            # Moderator adalah akun Muse eksternal: jangan notify_agent
+            # (itu akan membangunkan lane internal bernama sama).
+            # Tandai pending; discussion_wait moderator yang mengambil.
+            key = f"disc_review_count:{disc['id']}"
+            row = self.conn.execute(
+                "SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+            count = int(row["value"]) if row else 0
+            if count == 0:
+                self.conn.execute(
+                    "INSERT INTO kv(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=?",
+                    (key, "1", "1"))
+                self.conn.commit()
+            self.conn.execute(
+                "INSERT INTO kv(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=?",
+                (f"disc_review_pending:{disc['id']}",
+                 str(task["id"]), str(task["id"])))
+            self.conn.commit()
+            audit.log(self.conn, "system", "discussion_review",
+                      {"discussion": disc["id"], "task": task["id"],
+                       "external": True, "review_count": count + 1})
+            return disc["id"]
         key = f"disc_review_count:{disc['id']}"
         row = self.conn.execute(
             "SELECT value FROM kv WHERE key=?", (key,)).fetchone()

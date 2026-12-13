@@ -62,6 +62,14 @@ _TOOLS = [
     ("discussion_wait", "Tunggu giliran bicara / task / review untuk "
      "divisimu (long-poll). timeout_s default 25 maks 50.",
      {"timeout_s": {"type": "integer"}}),
+    ("discussion_request_revision", "Moderator: buat satu task revisi "
+     "untuk pemilik task asal diskusi ini.",
+     {"discussion_id": {"type": "integer"},
+      "title": {"type": "string"}, "description": {"type": "string"}}),
+    ("report_to_boss", "Moderator: kirim laporan final diskusi ke Bos "
+     "(dashboard + grup Telegram asal).",
+     {"discussion_id": {"type": "integer"},
+      "body": {"type": "string"}}),
     ("my_tasks", "Task yang ditugaskan ke divisimu.", {}),
     ("task_update", "Ubah status + result task milik divisimu.",
      {"task_id": {"type": "integer"}, "status": {"type": "string"},
@@ -73,6 +81,7 @@ _TOOLS = [
 _BOS_ONLY = {"decide_approval"}
 _DIVISION_TOOLS = {"discussion_speak", "discussion_read",
                    "discussion_conclude", "discussion_wait",
+                   "discussion_request_revision", "report_to_boss",
                    "my_tasks", "task_update"}
 
 _WAITING = set()
@@ -346,7 +355,46 @@ def _dispatch(app, scope, name, args):
                     result=_str_arg(args, "result") or "")
             except tasks.TaskRejected as e:
                 raise _ToolError(str(e))
+            if task["status"] in ("selesai", "gagal"):
+                app.scheduler._maybe_review_discussion_result(task)
             return {"task": task}
+        if name == "discussion_request_revision":
+            disc = discussions.get(conn, _int_arg(args, "discussion_id"))
+            if disc is None or not disc.get("external_mode"):
+                raise _ToolError("diskusi eksternal tidak ada")
+            if disc["moderator"] != division:
+                raise _ToolError("hanya moderator yang bisa revisi")
+            orig = tasks.get(conn, disc["task_id"]) \
+                if disc.get("task_id") else None
+            if orig is None:
+                raise _ToolError("task asal diskusi tidak ada")
+            try:
+                new_id = tasks.create(
+                    conn, _str_arg(args, "title", required=True),
+                    str(args.get("description") or ""),
+                    orig["owner"], division, cfg=app.cfg.get("tasks"))
+            except tasks.TaskRejected as e:
+                raise _ToolError(str(e))
+            discussions.set_review_task(conn, disc["id"], new_id)
+            audit.log(conn, division, "discussion_review_task",
+                      {"discussion": disc["id"], "task": new_id})
+            return {"discussion_id": disc["id"], "task_id": new_id}
+        if name == "report_to_boss":
+            disc = discussions.get(conn, _int_arg(args, "discussion_id"))
+            if disc is None or not disc.get("external_mode"):
+                raise _ToolError("diskusi eksternal tidak ada")
+            if disc["moderator"] != division:
+                raise _ToolError("hanya moderator yang melapor final")
+            body = _str_arg(args, "body", required=True)
+            thread_id = app.scheduler._report_thread(division)
+            bus.send_message(
+                conn, thread_id, division, "bos", "report",
+                f"[diskusi#{disc['id']} final]\n{body}",
+                max_turns=app.cfg["heartbeat"]["max_thread_turns"])
+            audit.log(conn, division, "discussion_final_report",
+                      {"discussion": disc["id"]})
+            return {"discussion_id": disc["id"],
+                    "thread_id": thread_id}
         raise _ToolError(f"tool {name!r} tidak tersedia untuk divisi")
     if name == "company_status":
         view = app.status_view()
