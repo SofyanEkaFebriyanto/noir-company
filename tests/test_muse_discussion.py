@@ -107,5 +107,80 @@ class TestExternalPlanner(unittest.TestCase):
             self.assertNotIn("finance", disc["participants"])
 
 
+from tests.test_mcp import McpBase
+
+
+class MuseBase(McpBase):
+    def setUp(self):
+        def activate(cfg, tmp):
+            cfg["auth"]["division_token_hashes"] = {
+                "research": auth.hash_token("tok-research"),
+                "marketing": auth.hash_token("tok-marketing")}
+        self.start(['{"action":"sleep"}'] * 20, cfg_extra=activate)
+
+    def open_discussion(self):
+        did, _ = discussions.start(
+            self.app.conn, "Brief eksternal", ["research", "marketing"],
+            moderator="research", rounds=1, created_by="bos",
+            brief_mode=True, external_mode=True)
+        return did
+
+
+class TestMuseTools(MuseBase):
+    def test_tools_list_division_subset(self):
+        _, data = self.mcp("tools/list", token="tok-research")
+        names = [t["name"] for t in data["result"]["tools"]]
+        self.assertIn("discussion_speak", names)
+        self.assertNotIn("company_status", names)
+        self.assertNotIn("decide_approval", names)
+        self.assertNotIn("brief_agent", names)
+
+    def test_speak_enforces_turn_and_conclude(self):
+        did = self.open_discussion()
+        is_err, _ = self.tool_result("discussion_speak", {
+            "discussion_id": did, "body": "nyela"}, token="tok-marketing")
+        self.assertTrue(is_err)
+        is_err, out = self.tool_result("discussion_speak", {
+            "discussion_id": did, "body": "usul riset"},
+            token="tok-research")
+        self.assertFalse(is_err)
+        is_err, out = self.tool_result("discussion_speak", {
+            "discussion_id": did, "body": "setuju"}, token="tok-marketing")
+        self.assertFalse(is_err)
+        is_err, _ = self.tool_result("discussion_conclude", {
+            "discussion_id": did, "conclusion": "jalan"},
+            token="tok-research")
+        self.assertTrue(is_err)
+        is_err, out = self.tool_result("discussion_conclude", {
+            "discussion_id": did, "conclusion": "riset dulu",
+            "task_owner": "marketing", "task_title": "Draft konten"},
+            token="tok-research")
+        self.assertFalse(is_err)
+        self.assertIsNotNone(out["task_id"])
+
+    def test_my_tasks_and_task_update_owner_only(self):
+        did = self.open_discussion()
+        discussions.reply(self.app.conn, did, "research", "usul")
+        discussions.reply(self.app.conn, did, "marketing", "siap")
+        _, tid = discussions.conclude(
+            self.app.conn, did, "research", "draft",
+            task_owner="marketing", task_title="Draft")
+        is_err, out = self.tool_result("my_tasks", {},
+                                       token="tok-marketing")
+        self.assertFalse(is_err)
+        self.assertEqual([t["id"] for t in out["tasks"]], [tid])
+        is_err, out = self.tool_result("my_tasks", {},
+                                       token="tok-research")
+        self.assertEqual(out["tasks"], [])
+        is_err, _ = self.tool_result("task_update", {
+            "task_id": tid, "status": "selesai", "result": "beres"},
+            token="tok-research")
+        self.assertTrue(is_err)
+        is_err, out = self.tool_result("task_update", {
+            "task_id": tid, "status": "selesai", "result": "beres"},
+            token="tok-marketing")
+        self.assertFalse(is_err)
+
+
 if __name__ == "__main__":
     unittest.main()

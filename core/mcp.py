@@ -45,14 +45,43 @@ _TOOLS = [
      "dan giliran bicara saat ini.", {}),
     ("discussion_report", "Satu diskusi beserta transkripnya.",
      {"discussion_id": {"type": "integer"}}),
+    ("discussion_speak", "Kirim pendapatmu ke diskusi eksternal saat "
+     "giliranmu. Identitas diambil dari token divisimu.",
+     {"discussion_id": {"type": "integer"},
+      "body": {"type": "string"}}),
+    ("discussion_read", "Baca transkrip diskusi eksternal yang kamu "
+     "ikuti.", {"discussion_id": {"type": "integer"}}),
+    ("discussion_conclude", "Tutup diskusi sebagai moderator; wajib "
+     "task_owner + task_title untuk brief.",
+     {"discussion_id": {"type": "integer"},
+      "conclusion": {"type": "string"},
+      "task_owner": {"type": "string"},
+      "task_title": {"type": "string"}}),
+    ("my_tasks", "Task yang ditugaskan ke divisimu.", {}),
+    ("task_update", "Ubah status + result task milik divisimu.",
+     {"task_id": {"type": "integer"}, "status": {"type": "string"},
+      "result": {"type": "string"}}),
     ("decide_approval", "Setuju/tolak approval. Hanya Bos.",
      {"approval_id": {"type": "integer"},
       "decision": {"type": "string"}, "note": {"type": "string"}}),
 ]
 _BOS_ONLY = {"decide_approval"}
+_DIVISION_TOOLS = {"discussion_speak", "discussion_read",
+                   "discussion_conclude", "my_tasks", "task_update"}
+
+
+def _division_of(scope):
+    if isinstance(scope, str) and scope.startswith("divisi:"):
+        return scope.split(":", 1)[1]
+    return None
 
 
 def tool_defs(scope):
+    if _division_of(scope) is not None:
+        return [{"name": name, "description": desc,
+                 "inputSchema": {"type": "object", "properties": props}}
+                for name, desc, props in _TOOLS
+                if name in _DIVISION_TOOLS]
     return [{"name": name, "description": desc,
              "inputSchema": {"type": "object", "properties": props}}
             for name, desc, props in _TOOLS
@@ -171,6 +200,51 @@ def task_report_view(app, task_id):
 
 def _dispatch(app, scope, name, args):
     conn = app.conn
+    division = _division_of(scope)
+    if division is not None:
+        if name == "discussion_speak":
+            disc_id = _int_arg(args, "discussion_id")
+            body = _str_arg(args, "body", required=True)
+            try:
+                disc, _ = discussions.reply(conn, disc_id, division, body)
+            except discussions.DiscussionRejected as e:
+                raise _ToolError(str(e))
+            return {"discussion_id": disc_id, "status": disc["status"],
+                    "current_speaker": discussions.current_speaker(disc)}
+        if name == "discussion_read":
+            disc = discussions.get(conn, _int_arg(args, "discussion_id"))
+            if disc is None:
+                raise _ToolError("diskusi tidak ada")
+            if division not in disc["participants"]:
+                raise _ToolError("kamu bukan peserta diskusi ini")
+            return {"discussion": disc,
+                    "messages": discussions.transcript(conn, disc)}
+        if name == "discussion_conclude":
+            oid = _int_arg(args, "discussion_id")
+            try:
+                disc, task_id = discussions.conclude(
+                    conn, oid, division,
+                    _str_arg(args, "conclusion", required=True),
+                    task_owner=_str_arg(args, "task_owner"),
+                    task_title=_str_arg(args, "task_title"),
+                    task_cfg=app.cfg.get("tasks"))
+            except discussions.DiscussionRejected as e:
+                raise _ToolError(str(e))
+            return {"discussion": disc, "task_id": task_id}
+        if name == "my_tasks":
+            return {"tasks": tasks.list_tasks(
+                conn, status=_str_arg(args, "status"), owner=division)}
+        if name == "task_update":
+            tid = _int_arg(args, "task_id")
+            try:
+                task = tasks.update(
+                    conn, tid, division,
+                    status=_str_arg(args, "status", required=True),
+                    result=_str_arg(args, "result") or "")
+            except tasks.TaskRejected as e:
+                raise _ToolError(str(e))
+            return {"task": task}
+        raise _ToolError(f"tool {name!r} tidak tersedia untuk divisi")
     if name == "company_status":
         view = app.status_view()
         if scope != "bos":

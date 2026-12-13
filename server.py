@@ -173,10 +173,12 @@ def make_handler(app):
             if scope is None:
                 self._send(401, {"error": "token tidak valid"})
                 return None
-            if scope not in scopes:
-                self._send(403, {"error": f"scope {scope} tidak boleh"})
-                return None
-            return scope
+            if scope in scopes:
+                return scope
+            if "divisi" in scopes and scope.startswith("divisi:"):
+                return scope
+            self._send(403, {"error": f"scope {scope} tidak boleh"})
+            return None
 
         # ---------- routing ----------
 
@@ -522,7 +524,7 @@ def make_handler(app):
                 length = -1
             if length < 0 or length > self.MAX_BODY:
                 return self._send(413, {"error": "body terlalu besar"})
-            scope = self._guard({"bos", "manajer"})
+            scope = self._guard({"bos", "manajer", "divisi"})
             if scope is None:
                 return
             raw = self.rfile.read(length) if length else b"{}"
