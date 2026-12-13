@@ -29,5 +29,38 @@ class TestDivisionAuth(unittest.TestCase):
                          "manajer")
 
 
+OLD_DISCUSSIONS_DDL = """
+CREATE TABLE discussions(
+  id INTEGER PRIMARY KEY, thread_id INTEGER, topic TEXT,
+  moderator TEXT, participants TEXT, rounds INTEGER,
+  current_round INTEGER DEFAULT 1, turn_index INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'jalan', conclusion TEXT, task_id INTEGER,
+  created_by TEXT, created_at TEXT, updated_at TEXT);"""
+
+
+class TestExternalSchema(unittest.TestCase):
+    def test_external_mode_column_and_migration(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = db.connect(os.path.join(d, "t.db"))
+            conn.executescript(OLD_DISCUSSIONS_DDL)
+            db.init_schema(conn)
+            cols = {r["name"] for r in conn.execute(
+                "PRAGMA table_info(discussions)").fetchall()}
+            self.assertIn("external_mode", cols)
+            self.assertIn("brief_mode", cols)
+
+    def test_start_external_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = db.connect(os.path.join(d, "t.db"))
+            db.init_schema(conn)
+            did, _ = discussions.start(
+                conn, "Brief eksternal", ["research", "marketing"],
+                moderator="research", rounds=1, created_by="bos",
+                brief_mode=True, external_mode=True)
+            disc = discussions.get(conn, did)
+            self.assertEqual(disc["external_mode"], 1)
+            self.assertEqual(disc["brief_mode"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

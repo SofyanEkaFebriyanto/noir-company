@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS discussions(
   current_round INTEGER DEFAULT 1, turn_index INTEGER DEFAULT 0,
   status TEXT DEFAULT 'jalan', conclusion TEXT, task_id INTEGER,
   brief_mode INTEGER DEFAULT 0, review_task_id INTEGER,
+  external_mode INTEGER DEFAULT 0,
   created_by TEXT, created_at TEXT, updated_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_discussions_status
   ON discussions(status, id);
@@ -236,6 +237,10 @@ def init_schema(conn):
     if "review_task_id" not in dcols:
         conn.execute(
             "ALTER TABLE discussions ADD COLUMN review_task_id INTEGER")
+    if "external_mode" not in dcols:
+        conn.execute(
+            "ALTER TABLE discussions ADD COLUMN external_mode "
+            "INTEGER DEFAULT 0")
     conn.execute(
         "INSERT INTO kv(key, value) VALUES('schema_version', ?) "
         "ON CONFLICT(key) DO NOTHING", (str(SCHEMA_VERSION),))

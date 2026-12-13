@@ -202,7 +202,8 @@ def current_speaker(disc):
 
 
 def start(conn, topic, participants, moderator=None, rounds=None,
-          created_by="bos", cfg=None, brief_mode=False):
+          created_by="bos", cfg=None, brief_mode=False,
+          external_mode=False):
     """Mulai diskusi. Mengembalikan (discussion_id, pembicara_pertama).
 
     Pembicara pertama belum dibangunkan di sini; pemanggil mengirim
@@ -239,16 +240,18 @@ def start(conn, topic, participants, moderator=None, rounds=None,
     cur = conn.execute(
         "INSERT INTO discussions(thread_id, topic, moderator, "
         "participants, rounds, current_round, turn_index, status, "
-        "brief_mode, created_by, created_at, updated_at) "
-        "VALUES(?,?,?,?,?,1,0,'jalan',?,?,?,?)",
+        "brief_mode, external_mode, created_by, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,1,0,'jalan',?,?,?,?,?)",
         (thread_id, topic[:topic_cap], moderator, json.dumps(seen),
-         rounds, 1 if brief_mode else 0, created_by, _now(), _now()))
+         rounds, 1 if brief_mode else 0, 1 if external_mode else 0,
+         created_by, _now(), _now()))
     discussion_id = cur.lastrowid
     conn.commit()
     audit.log(conn, created_by, "start_discussion",
               {"discussion": discussion_id, "thread": thread_id,
                "participants": seen, "moderator": moderator,
-               "rounds": rounds, "brief_mode": bool(brief_mode)})
+               "rounds": rounds, "brief_mode": bool(brief_mode),
+               "external_mode": bool(external_mode)})
     return discussion_id, seen[0]
 
 
