@@ -20,6 +20,10 @@ this project adheres to semantic versioning from v1.0.0 onward.
 - Pencarian Ctrl/Cmd+K memfilter roster agent dan thread; peserta
   diskusi kini checkbox list; CSS ditulis mobile-first.
   Label status dan kontrak API tidak berubah.
+- Task board: teks deskripsi/hasil panjang kini di-clamp dengan tombol
+  Selengkapnya per blok (tidak lagi dinding teks), judul di-clamp
+  2 baris, dan kolom Selesai dibatasi 5 terbaru + tombol tampilkan
+  sisanya.
 
 ### Added — Diskusi Eksternal Antar-Muse via MCP Hub
 

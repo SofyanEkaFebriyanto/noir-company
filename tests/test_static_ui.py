@@ -59,6 +59,11 @@ class TestStaticUiContract(unittest.TestCase):
         self.assertIn("skel", self.html)
         self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
 
+    def test_task_cards_clamp_long_text_and_cap_completed(self):
+        self.assertIn("clamp-toggle", self.js)
+        self.assertIn("show-more-done", self.js)
+        self.assertIn("-webkit-line-clamp", self.css)
+
     def test_asset_references_are_versioned(self):
         self.assertIn('href="/static/style.css?v=', self.html)
         self.assertIn('src="/static/app.js?v=', self.html)

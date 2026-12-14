@@ -69,6 +69,10 @@ penting. Semua angka tabular-nums. Spacing skala 4/8/12/16/24.
   kolom 232px di ≥1024px) dengan penanda `aria-current`; strip ringkasan
   dengan sel "Menunggu keputusan" memimpin; urutan section mengikuti
   urgensi (approval sebelum roster agent).
+- **Teks task panjang di-clamp:** deskripsi task 3 baris dan hasil
+  4 baris dengan tombol "Selengkapnya"/"Ciutkan" per blok (keadaan
+  dipertahankan antar auto-refresh). Kolom Selesai hanya menampilkan
+  5 task terbaru; sisanya di balik tombol "Tampilkan N selesai lainnya".
 - **State lengkap:** skeleton mengikuti geometri layout saat pertama
   memuat; kegagalan satu endpoint tidak mengosongkan bagian lain
   (fetch paralel + banner error dengan tombol coba lagi); tombol submit

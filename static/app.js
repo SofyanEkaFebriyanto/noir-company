@@ -7,6 +7,8 @@ let threadsCache = [];
 let searchQuery = "";
 let pendingApprovals = null;
 let scope = "";
+const expandedClamps = new Set();
+let showAllDone = false;
 
 const ICON = {
   check: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 12.5l5 5L20 6.5"/></svg>',
@@ -192,18 +194,46 @@ const KIND_LABEL = {
   hapus: "Hapus data", data_pelanggan: "Data pelanggan",
 };
 
+// Teks task (aturan riset, hasil) panjangnya ratusan kata: tampilkan
+// terpotong dengan tombol eksplisit, jangan dinding teks penuh.
+const CLAMP_MIN = 280;
+const DONE_CAP = 5;
+
+function taskTextBlock(t, part, text, cls) {
+  if (!text) return "";
+  const long = text.length > CLAMP_MIN;
+  const isOpen = expandedClamps.has(t.id + ":" + part);
+  const btn = long
+    ? `<button type="button" class="clamp-toggle" data-clamp-task="${t.id}" data-clamp-part="${part}" aria-expanded="${isOpen}">${isOpen ? "Ciutkan" : "Selengkapnya"}</button>`
+    : "";
+  return `<div class="clamp-wrap${isOpen ? " is-open" : ""}"><div class="${cls}${long ? " clamp" : ""}">${esc(text)}</div>${btn}</div>`;
+}
+
+function taskCard(t) {
+  return `<article class="task">
+    <div class="task-title" title="${esc(t.title)}">#${t.id} ${esc(t.title)}</div>
+    <div class="task-meta">${esc(t.owner)} · dari ${esc(t.created_by)}${t.parent_id ? " · anak #" + t.parent_id : ""}</div>
+    ${taskTextBlock(t, "desc", t.description, "task-desc")}
+    ${taskTextBlock(t, "result", t.result, "task-result")}
+  </article>`;
+}
+
 function renderTasks(tasks) {
   const open = tasks.filter((t) => t.status !== "selesai" && t.status !== "gagal").length;
   $("tasks-summary").textContent = open + " task terbuka dari " + tasks.length;
   $("tasks").innerHTML = TASK_STATUS.map(([status, label]) => {
     const items = tasks.filter((t) => t.status === status);
-    const cards = items.map((t) => `
-      <article class="task">
-        <div class="task-title">#${t.id} ${esc(t.title)}</div>
-        <div class="task-meta">${esc(t.owner)} · dari ${esc(t.created_by)}${t.parent_id ? " · anak #" + t.parent_id : ""}</div>
-        ${t.description ? `<div class="task-desc">${esc(t.description)}</div>` : ""}
-        ${t.result ? `<div class="task-result">${esc(t.result)}</div>` : ""}
-      </article>`).join("") || '<p class="task-empty">Kosong</p>';
+    let cards;
+    if (!items.length) {
+      cards = '<p class="task-empty">Kosong</p>';
+    } else if (status === "selesai" && items.length > DONE_CAP) {
+      const rest = items.slice(DONE_CAP);
+      cards = items.slice(0, DONE_CAP).map(taskCard).join("")
+        + `<div class="task-extra"${showAllDone ? "" : " hidden"}>${rest.map(taskCard).join("")}</div>`
+        + `<button type="button" class="show-more-done" data-show-done="1" aria-expanded="${showAllDone}">${showAllDone ? "Tampilkan lebih sedikit" : "Tampilkan " + rest.length + " selesai lainnya"}</button>`;
+    } else {
+      cards = items.map(taskCard).join("");
+    }
     return `<div class="task-col"><h3>${label} <span class="count">${items.length}</span></h3>${cards}</div>`;
   }).join("");
 }
@@ -488,6 +518,31 @@ $("approvals").addEventListener("click", async (e) => {
               { decision: btn.dataset.decide });
   } finally {
     refresh();
+  }
+});
+$("tasks").addEventListener("click", (e) => {
+  const toggle = e.target.closest("button[data-clamp-task]");
+  if (toggle) {
+    const key = toggle.dataset.clampTask + ":" + toggle.dataset.clampPart;
+    const wrap = toggle.closest(".clamp-wrap");
+    const isOpenNow = wrap.classList.toggle("is-open");
+    if (isOpenNow) expandedClamps.add(key);
+    else expandedClamps.delete(key);
+    toggle.setAttribute("aria-expanded", String(isOpenNow));
+    toggle.textContent = isOpenNow ? "Ciutkan" : "Selengkapnya";
+    return;
+  }
+  const more = e.target.closest("button[data-show-done]");
+  if (more) {
+    showAllDone = !showAllDone;
+    const col = more.closest(".task-col");
+    const extra = col.querySelector(".task-extra");
+    if (extra) extra.hidden = !showAllDone;
+    more.setAttribute("aria-expanded", String(showAllDone));
+    const hiddenCount = col.querySelectorAll(".task-extra .task").length;
+    more.textContent = showAllDone
+      ? "Tampilkan lebih sedikit"
+      : "Tampilkan " + hiddenCount + " selesai lainnya";
   }
 });
 $("threads").addEventListener("click", (e) => {
