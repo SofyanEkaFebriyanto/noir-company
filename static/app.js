@@ -3,7 +3,15 @@ const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem("nc_token") || "";
 let selectedThread = null;
 let agentsCache = [];
+let threadsCache = [];
+let searchQuery = "";
+let pendingApprovals = null;
 let scope = "";
+
+const ICON = {
+  check: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 12.5l5 5L20 6.5"/></svg>',
+  x: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 5l14 14M19 5L5 19"/></svg>',
+};
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -27,6 +35,7 @@ function showLogin(msg) {
 function showApp() {
   $("login").hidden = true;
   $("app").hidden = false;
+  if (typeof updateScrollspy === "function") updateScrollspy();
 }
 
 const STATUS_LABEL = {
@@ -41,43 +50,63 @@ function esc(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+function matchesQuery(text) {
+  const q = searchQuery.trim().toLowerCase();
+  return !q || text.toLowerCase().includes(q);
+}
+
+function fillAgentSelects(agents) {
+  const briefTo = $("brief-to");
+  const current = briefTo.value;
+  briefTo.innerHTML = agents.map((a) =>
+    `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.division)})</option>`).join("");
+  if (current) briefTo.value = current;
+
+  const moderator = $("discussion-moderator");
+  const pickedModerator = moderator.value;
+  moderator.innerHTML = agents.map((a) =>
+    `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.division)})</option>`).join("");
+  if (pickedModerator) moderator.value = pickedModerator;
+
+  const box = $("participant-options");
+  const picked = new Set(
+    [...box.querySelectorAll("input:checked")].map((i) => i.value));
+  box.innerHTML = agents.map((a) =>
+    `<label class="participant-option"><input type="checkbox" name="participant" value="${esc(a.id)}"${picked.has(a.id) ? " checked" : ""}><span>${esc(a.name)} <span class="muted">(${esc(a.division)})</span></span></label>`).join("");
+  $("participants-empty").hidden = agents.length > 0;
+}
+
 function renderAgents(agents) {
   agentsCache = agents;
   const awake = agents.filter((a) => a.status === "awake").length;
-  $("agents-summary").textContent =
-    agents.length + " kepala divisi, " + awake + " lagi bangun";
-  $("agents").innerHTML = agents.map((a) => {
+  const visible = agents.filter((a) =>
+    matchesQuery(a.name + " " + a.division + " " + (a.lane_model || "")));
+  $("agents-summary").textContent = searchQuery.trim()
+    ? visible.length + " dari " + agents.length + " divisi cocok"
+    : agents.length + " kepala divisi, " + awake + " lagi bangun";
+  $("agents").innerHTML = visible.length ? visible.map((a) => {
     const cap = a.budget_cap || 1;
     const left = a.budget.llm_calls;
     const pct = Math.max(0, Math.min(100, Math.round(left / cap * 100)));
+    const fillClass = pct === 0 ? "out" : pct <= 25 ? "low" : "";
     const killBtn = a.status === "killed"
-      ? `<button data-verb="revive" data-agent="${a.id}">Hidupkan</button>`
-      : `<button data-verb="kill" data-agent="${a.id}">Matikan</button>`;
+      ? `<button class="btn-wake" data-verb="revive" data-agent="${esc(a.id)}">Hidupkan</button>`
+      : `<button class="btn-kill" data-verb="kill" data-agent="${esc(a.id)}">Matikan</button>`;
+    const lane = a.lane_model && a.lane_model !== "mock" ? a.lane_model : "";
     return `<article class="agent ${a.active_v1 ? "active" : ""}">
-      <div class="name">${esc(a.name)}</div>
-      <div class="division">${esc(a.division.replace(/-/g, " "))}${a.active_v1 ? " · aktif v1" : ""}</div>
-      <div class="status ${a.status}">${STATUS_LABEL[a.status] || a.status}</div>
-      <div class="budget-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${cap}" aria-valuenow="${left}" aria-label="Sisa budget LLM ${esc(a.name)}"><div class="budget-fill" style="width:${pct}%"></div></div>
-      <div class="budget-text">Sisa ${left}/${cap} panggilan LLM hari ini</div>
-      <div class="lane-text">${esc(a.lane_model || "")}</div>
+      <div class="agent-top"><span class="name">${esc(a.name)}</span>${a.active_v1 ? '<span class="chip-active">Aktif v1</span>' : ""}</div>
+      <div class="division">${esc(a.division.replace(/-/g, " "))}</div>
+      <div class="status ${a.status}"><span class="status-dot" aria-hidden="true"></span>${STATUS_LABEL[a.status] || a.status}</div>
+      <div class="budget-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${cap}" aria-valuenow="${left}" aria-label="Sisa budget LLM ${esc(a.name)}"><div class="budget-fill ${fillClass}" style="width:${pct}%"></div></div>
+      <div class="budget-text">Sisa ${left}/${cap} panggilan LLM · ${pct}%</div>
+      ${lane ? `<div class="lane-text" title="${esc(lane)}">${esc(lane)}</div>` : ""}
       <div class="actions">
-        <button data-verb="wake" data-agent="${a.id}">Bangunkan</button>
+        <button class="btn-wake" data-verb="wake" data-agent="${esc(a.id)}">Bangunkan</button>
         ${killBtn}
       </div>
     </article>`;
-  }).join("");
-  const select = $("brief-to");
-  const current = select.value;
-  select.innerHTML = agents.map((a) =>
-    `<option value="${a.id}">${esc(a.name)} (${esc(a.division)})</option>`).join("");
-  if (current) select.value = current;
-  for (const id of ["discussion-participants", "discussion-moderator"]) {
-    const el = $(id);
-    const picked = [...el.selectedOptions].map((o) => o.value);
-    el.innerHTML = agents.map((a) =>
-      `<option value="${a.id}">${esc(a.name)} (${esc(a.division)})</option>`).join("");
-    for (const o of el.options) o.selected = picked.includes(o.value);
-  }
+  }).join("") : '<p class="muted">Tidak ada divisi yang cocok dengan pencarian. Hapus kata kunci untuk melihat semua.</p>';
+  fillAgentSelects(agents);
 }
 
 const DISCUSSION_STATUS = {
@@ -91,11 +120,11 @@ function renderDiscussions(discussions) {
   $("discussions-summary").textContent =
     open + " diskusi terbuka dari " + discussions.length;
   $("discussions").innerHTML = discussions.length ? discussions.map((d) => `
-    <article class="goal ${d.status === "selesai" || d.status === "ditutup" ? "goal-done" : ""}">
+    <article class="discussion-card ${d.status === "selesai" || d.status === "ditutup" ? "goal-done" : ""}">
       <div class="goal-head"><strong>#${d.id} ${esc(d.topic)}</strong>
-      <span class="muted">${esc(DISCUSSION_STATUS[d.status] || d.status)} · ronde ${d.current_round} dari ${d.rounds}</span></div>
+      <span class="disc-status ${esc(d.status)}">${esc(DISCUSSION_STATUS[d.status] || d.status)} · ronde ${d.current_round} dari ${d.rounds}</span></div>
       <p class="goal-detail">Peserta: ${esc(d.participants.join(", "))} · moderator ${esc(d.moderator)}${d.current_speaker ? " · giliran " + esc(d.current_speaker) : ""}${d.task_id ? " · jadi task #" + d.task_id : ""}</p>
-      ${d.conclusion ? `<p class="goal-detail">Kesimpulan: ${esc(d.conclusion)}</p>` : ""}
+      ${d.conclusion ? `<p class="goal-detail"><strong>Kesimpulan:</strong> ${esc(d.conclusion)}</p>` : ""}
       <div class="approval-actions">
         <button data-discussion-thread="${d.thread_id}">Lihat transkrip</button>
         ${d.status === "jalan" || d.status === "kesimpulan" ? `
@@ -103,16 +132,19 @@ function renderDiscussions(discussions) {
         <button data-discussion-close="${d.id}" class="danger">Tutup diskusi</button>` : ""}
       </div>
     </article>`).join("")
-    : '<p class="muted">Belum ada diskusi. Mulai satu topik, peserta bicara bergiliran, moderator menutup dengan kesimpulan.</p>';
+    : '<p class="muted">Belum ada diskusi. Kirim brief perusahaan di atas, atau mulai diskusi manual dengan tombol di kanan atas bagian ini.</p>';
 }
 
 function renderThreads(threads) {
-  $("threads").innerHTML = threads.map((t) => `
+  threadsCache = threads;
+  const visible = threads.filter((t) =>
+    matchesQuery((t.title || "") + " " + t.participants.join(" ") + " " + (t.last_body || "")));
+  $("threads").innerHTML = visible.map((t) => `
     <li data-thread="${t.id}" class="${t.id === selectedThread ? "selected" : ""}" tabindex="0" role="button" aria-pressed="${t.id === selectedThread}" aria-label="Buka thread ${esc(t.title || "(tanpa judul)")}">
       <div class="t-title">${esc(t.title || "(tanpa judul)")}</div>
       <div class="t-meta">#${t.id} · ${esc(t.participants.join(", "))} · ${t.message_count} pesan · ${t.status === "open" ? "terbuka" : "tertutup"}</div>
       <div class="t-last">${esc(t.last_sender || "")}: ${esc(t.last_body || "")}</div>
-    </li>`).join("") || '<li class="t-meta">Belum ada thread. Kirim brief pertama ke kepala divisi.</li>';
+    </li>`).join("") || `<li class="t-meta">${searchQuery.trim() ? "Tidak ada thread yang cocok dengan pencarian." : "Belum ada thread. Kirim brief pertama lewat tombol Brief baru."}</li>`;
 }
 
 async function openThread(id, opts = {}) {
@@ -146,7 +178,7 @@ function renderAudit(rows) {
   $("audit").innerHTML = rows.map((r) => `
     <li><span class="a-time">${esc((r.ts || "").slice(11, 19))}</span>
     <span class="a-actor">${esc(r.actor)}</span> ${esc(r.action)}
-    <span class="muted">${esc(JSON.stringify(r.detail).slice(0, 110))}</span></li>
+    <span class="a-detail" title="${esc(JSON.stringify(r.detail))}">${esc(JSON.stringify(r.detail).slice(0, 110))}</span></li>
   `).join("") || '<li class="muted">Belum ada aktivitas.</li>';
 }
 
@@ -168,16 +200,17 @@ function renderTasks(tasks) {
     const cards = items.map((t) => `
       <article class="task">
         <div class="task-title">#${t.id} ${esc(t.title)}</div>
-        <div class="t-meta">${esc(t.owner)} · dari ${esc(t.created_by)}${t.parent_id ? " · anak #" + t.parent_id : ""}</div>
+        <div class="task-meta">${esc(t.owner)} · dari ${esc(t.created_by)}${t.parent_id ? " · anak #" + t.parent_id : ""}</div>
         ${t.description ? `<div class="task-desc">${esc(t.description)}</div>` : ""}
         ${t.result ? `<div class="task-result">${esc(t.result)}</div>` : ""}
-      </article>`).join("") || '<p class="muted task-empty">Kosong</p>';
-    return `<div class="task-col"><h3>${label} <span class="muted">${items.length}</span></h3>${cards}</div>`;
+      </article>`).join("") || '<p class="task-empty">Kosong</p>';
+    return `<div class="task-col"><h3>${label} <span class="count">${items.length}</span></h3>${cards}</div>`;
   }).join("");
 }
 
 function renderApprovals(approvals) {
   const pending = approvals.filter((a) => a.status === "pending");
+  pendingApprovals = pending.length;
   $("approvals-section").hidden = pending.length === 0;
   $("approvals-summary").textContent = pending.length + " menunggu keputusan";
   $("approvals").innerHTML = pending.map((a) => `
@@ -190,8 +223,8 @@ function renderApprovals(approvals) {
       <p class="approval-detail">${esc(a.detail)}</p>
       ${a.recommendation ? `<p class="approval-reco">Rekomendasi ${esc(a.agent)}: ${esc(a.recommendation)}</p>` : ""}
       ${scope === "bos" ? `<div class="approval-actions">
-        <button data-decide="approved" data-approval="${a.id}" class="approve">Setuju</button>
-        <button data-decide="rejected" data-approval="${a.id}" class="danger">Tolak</button>
+        <button data-decide="approved" data-approval="${a.id}" class="approve">${ICON.check}Setuju</button>
+        <button data-decide="rejected" data-approval="${a.id}" class="danger">${ICON.x}Tolak</button>
       </div>` : '<p class="muted">Keputusan hanya bisa diambil Bos.</p>'}
     </article>`).join("");
 }
@@ -199,14 +232,14 @@ function renderApprovals(approvals) {
 function renderExec(status, auditRows) {
   $("exec-panel").hidden = false;
   $("exec-allowlist").textContent =
-    (status.exec_allowlist || []).join(", ") || "kosong";
-  const active = status.exec_active || [];
+    ((status && status.exec_allowlist) || []).join(", ") || "kosong";
+  const active = (status && status.exec_active) || [];
   $("exec-active").innerHTML = active.length ? active.map((r) => `
     <p class="exec-row"><span class="exec-dot"></span>
     ${esc(r.division)} menjalankan <code>${esc((r.argv || []).join(" "))}</code>
     <span class="muted">${r.age_s} detik</span></p>`).join("")
     : '<p class="muted">Tidak ada perintah berjalan.</p>';
-  const history = auditRows.filter((r) =>
+  const history = (auditRows || []).filter((r) =>
     r.action === "tool_call" && r.detail && r.detail.tool === "run_command");
   $("exec-history").innerHTML = history.length ? history.map((r) => `
     <p class="exec-row"><span class="a-time">${esc((r.ts || "").slice(11, 19))}</span>
@@ -228,6 +261,26 @@ function renderGoals(goals) {
     : '<p class="muted">Belum ada goal. Bos atau manajer bisa menambah lewat API.</p>';
 }
 
+function renderOverview(parts) {
+  if (parts.status) {
+    const awake = parts.status.agents.filter((a) => a.status === "awake").length;
+    $("stat-awake").textContent = awake + "/" + parts.status.agents.length;
+    $("stat-queue").textContent = parts.status.queue_pending;
+  }
+  if (parts.tasks) {
+    const open = parts.tasks.filter((t) =>
+      t.status !== "selesai" && t.status !== "gagal").length;
+    $("stat-tasks").textContent = open + " dari " + parts.tasks.length;
+  }
+  if (pendingApprovals !== null) {
+    $("stat-approvals").textContent = pendingApprovals;
+    $("overview").classList.toggle("has-pending", pendingApprovals > 0);
+    const badge = $("nav-approvals-badge");
+    badge.hidden = pendingApprovals === 0;
+    badge.textContent = pendingApprovals;
+  }
+}
+
 let refreshing = false;
 
 function focusKey(el) {
@@ -240,33 +293,87 @@ function focusKey(el) {
   return ds ? el.tagName.toLowerCase() + ds : null;
 }
 
+function setBusy(btn, busy) {
+  if (!btn) return;
+  btn.disabled = busy;
+  if (busy) btn.dataset.label = btn.textContent;
+  else if (btn.dataset.label) {
+    btn.textContent = btn.dataset.label;
+    delete btn.dataset.label;
+  }
+}
+
 async function refresh() {
   if (!token || refreshing) return;
   refreshing = true;
   const wantedFocus = focusKey(document.activeElement);
   try {
-    const status = await api("GET", "/api/status");
-    scope = status.scope || "";
-    renderAgents(status.agents);
-    $("queue-info").textContent = "Antrian LLM: " + status.queue_pending;
-    const ks = $("kill-switch");
-    ks.classList.toggle("on", status.kill_switch);
-    ks.textContent = status.kill_switch ? "Kill switch AKTIF" : "Kill switch";
-    const threads = await api("GET", "/api/threads");
-    renderThreads(threads.threads);
-    const tasks = await api("GET", "/api/tasks");
-    renderTasks(tasks.tasks);
-    const approvals = await api("GET", "/api/approvals");
-    renderApprovals(approvals.approvals);
-    const goals = await api("GET", "/api/goals");
-    renderGoals(goals.goals);
-    const discussions = await api("GET", "/api/discussions");
-    renderDiscussions(discussions.discussions);
-    const audit = await api("GET", "/api/audit?n=40");
-    renderAudit(audit.audit);
-    renderExec(status, audit.audit);
-    if (selectedThread) await openThread(selectedThread, { fromRefresh: true });
-  } catch (e) { /* 401 sudah ditangani api() */ } finally {
+    const paths = {
+      status: "/api/status",
+      threads: "/api/threads",
+      tasks: "/api/tasks",
+      approvals: "/api/approvals",
+      goals: "/api/goals",
+      discussions: "/api/discussions",
+      audit: "/api/audit?n=40",
+    };
+    const keys = Object.keys(paths);
+    const results = await Promise.allSettled(
+      keys.map((k) => api("GET", paths[k])));
+    const byKey = {};
+    const failed = [];
+    let unauthorized = false;
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled") byKey[keys[i]] = r.value;
+      else if (r.reason && r.reason.message === "401") unauthorized = true;
+      else failed.push(keys[i]);
+    });
+    if (unauthorized) return;
+
+    if (byKey.status) {
+      scope = byKey.status.scope || "";
+      renderAgents(byKey.status.agents);
+      $("queue-info").textContent = "Antrian LLM: " + byKey.status.queue_pending;
+      const ks = $("kill-switch");
+      ks.classList.toggle("on", byKey.status.kill_switch);
+      ks.textContent = byKey.status.kill_switch ? "Kill switch AKTIF" : "Kill switch";
+    }
+    if (byKey.threads) renderThreads(byKey.threads.threads);
+    if (byKey.tasks) renderTasks(byKey.tasks.tasks);
+    if (byKey.approvals) renderApprovals(byKey.approvals.approvals);
+    if (byKey.goals) renderGoals(byKey.goals.goals);
+    if (byKey.discussions) renderDiscussions(byKey.discussions.discussions);
+    if (byKey.audit) renderAudit(byKey.audit.audit);
+    if (byKey.status || byKey.audit) {
+      renderExec(byKey.status || null,
+                 byKey.audit ? byKey.audit.audit : []);
+    }
+    renderOverview({
+      status: byKey.status || null,
+      tasks: byKey.tasks ? byKey.tasks.tasks : null,
+    });
+    updateScrollspy();
+    for (const id of ["agents", "threads", "tasks", "discussions", "audit"]) {
+      $(id).removeAttribute("aria-busy");
+    }
+
+    const banner = $("status-banner");
+    if (failed.length) {
+      banner.hidden = false;
+      $("status-banner-text").textContent =
+        "Gagal memuat sebagian data (" + failed.join(", ") +
+        "). Bagian lain tetap ditampilkan; coba lagi sebentar.";
+    } else {
+      banner.hidden = true;
+    }
+
+    if (selectedThread && byKey.threads &&
+        byKey.threads.threads.some((t) => t.id === selectedThread)) {
+      try {
+        await openThread(selectedThread, { fromRefresh: true });
+      } catch (_) { /* thread gagal dibuka, daftar tetap tampil */ }
+    }
+  } finally {
     refreshing = false;
     // Render ulang innerHTML tiap 15 detik tidak boleh mencuri fokus Bos.
     if (wantedFocus) {
@@ -280,14 +387,63 @@ async function refresh() {
 
 function tickClock() {
   const now = new Date().toLocaleString("id-ID", {
-    timeZone: "Asia/Jakarta", weekday: "long", day: "numeric",
-    month: "long", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    timeZone: "Asia/Jakarta", day: "numeric",
+    month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit",
   });
   $("clock").textContent = now + " WIB";
 }
 
+$("refresh-retry").addEventListener("click", () => refresh());
+
+$("agent-search").addEventListener("input", (e) => {
+  searchQuery = e.target.value;
+  if (agentsCache.length) renderAgents(agentsCache);
+  if (threadsCache.length) renderThreads(threadsCache);
+});
+
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    const box = $("agent-search");
+    box.focus();
+    box.select();
+  }
+});
+
+const spySections = ["overview", "approvals-section", "tasks-section",
+                     "discussions-section", "threads-section", "agents-section",
+                     "goals-panel", "audit-section"]
+  .map((id) => $(id)).filter(Boolean);
+const spyLinks = [...document.querySelectorAll(".side-nav a")];
+let spyTicking = false;
+function updateScrollspy() {
+  spyTicking = false;
+  const line = window.scrollY + 140;
+  let current = spySections[0];
+  for (const sec of spySections) {
+    if (sec.offsetHeight && sec.offsetTop <= line) current = sec;
+  }
+  if (!current) return;
+  for (const a of spyLinks) {
+    if (a.getAttribute("href") === "#" + current.id) {
+      a.setAttribute("aria-current", "page");
+    } else {
+      a.removeAttribute("aria-current");
+    }
+  }
+}
+window.addEventListener("scroll", () => {
+  if (!spyTicking) {
+    spyTicking = true;
+    requestAnimationFrame(updateScrollspy);
+  }
+}, { passive: true });
+updateScrollspy();
+
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const btn = e.target.querySelector("button[type=submit]");
+  setBusy(btn, true);
   token = $("token").value.trim();
   try {
     await api("GET", "/api/status");
@@ -295,6 +451,7 @@ $("login-form").addEventListener("submit", async (e) => {
     showApp();
     refresh();
   } catch (_) { /* pesan error sudah tampil */ }
+  finally { setBusy(btn, false); }
 });
 $("logout").addEventListener("click", () => {
   token = "";
@@ -313,17 +470,25 @@ $("kill-switch").addEventListener("click", async () => {
 $("agents").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-verb]");
   if (!btn) return;
-  await api("POST", "/api/agents/" + btn.dataset.agent + "/" + btn.dataset.verb, {});
-  refresh();
+  btn.disabled = true;
+  try {
+    await api("POST", "/api/agents/" + btn.dataset.agent + "/" + btn.dataset.verb, {});
+  } finally {
+    refresh();
+  }
 });
 $("approvals").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-decide]");
   if (!btn) return;
   const verb = btn.dataset.decide === "approved" ? "Setujui" : "Tolak";
   if (!confirm(verb + " approval #" + btn.dataset.approval + "?")) return;
-  await api("POST", "/api/approvals/" + btn.dataset.approval + "/decide",
-            { decision: btn.dataset.decide });
-  refresh();
+  btn.disabled = true;
+  try {
+    await api("POST", "/api/approvals/" + btn.dataset.approval + "/decide",
+              { decision: btn.dataset.decide });
+  } finally {
+    refresh();
+  }
 });
 $("threads").addEventListener("click", (e) => {
   const li = e.target.closest("li[data-thread]");
@@ -341,22 +506,30 @@ $("new-brief-toggle").addEventListener("click", () => {
 });
 $("brief-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const data = await api("POST", "/api/threads", {
-    to: $("brief-to").value,
-    title: $("brief-title").value,
-    body: $("brief-body").value,
-  });
-  $("brief-form").hidden = true;
-  $("brief-title").value = "";
-  $("brief-body").value = "";
-  await refresh();
-  openThread(data.thread_id);
+  const btn = e.target.querySelector("button[type=submit]");
+  setBusy(btn, true);
+  try {
+    const data = await api("POST", "/api/threads", {
+      to: $("brief-to").value,
+      title: $("brief-title").value,
+      body: $("brief-body").value,
+    });
+    $("brief-form").hidden = true;
+    $("brief-title").value = "";
+    $("brief-body").value = "";
+    await refresh();
+    openThread(data.thread_id);
+  } finally {
+    setBusy(btn, false);
+  }
 });
 $("new-discussion-toggle").addEventListener("click", () => {
   $("discussion-form").hidden = !$("discussion-form").hidden;
 });
 $("company-brief-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const btn = e.target.querySelector("button[type=submit]");
+  setBusy(btn, true);
   $("company-brief-error").textContent = "";
   try {
     await api("POST", "/api/briefs",
@@ -365,17 +538,27 @@ $("company-brief-form").addEventListener("submit", async (e) => {
     $("company-brief-error").textContent =
       "Brief gagal dikirim. Diskusi terbuka mungkin sudah mencapai maks 3, atau divisi aktif kurang dari 2.";
     return;
+  } finally {
+    setBusy(btn, false);
   }
   $("company-brief-text").value = "";
   refresh();
 });
 $("discussion-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const participants = [...$("discussion-participants").selectedOptions]
-    .map((o) => o.value);
+  const btn = e.target.querySelector("button[type=submit]");
+  const participants = [...document.querySelectorAll(
+    '#participant-options input[name="participant"]:checked')]
+    .map((i) => i.value);
+  $("discussion-error").textContent = "";
+  if (participants.length < 2 || participants.length > 6) {
+    $("discussion-error").textContent =
+      "Pilih 2 sampai 6 peserta dulu.";
+    return;
+  }
   const moderator = $("discussion-moderator").value;
   if (!participants.includes(moderator)) participants.unshift(moderator);
-  $("discussion-error").textContent = "";
+  setBusy(btn, true);
   try {
     await api("POST", "/api/discussions", {
       topic: $("discussion-topic").value,
@@ -387,6 +570,8 @@ $("discussion-form").addEventListener("submit", async (e) => {
     $("discussion-error").textContent =
       "Diskusi gagal dimulai. Cek peserta 2 sampai 6 divisi dan diskusi terbuka maks 3.";
     return;
+  } finally {
+    setBusy(btn, false);
   }
   $("discussion-form").hidden = true;
   $("discussion-topic").value = "";
@@ -411,10 +596,16 @@ $("discussions").addEventListener("click", async (e) => {
 $("reply-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!selectedThread) return;
-  await api("POST", "/api/threads/" + selectedThread + "/message",
-            { body: $("reply-body").value });
-  $("reply-body").value = "";
-  refresh();
+  const btn = e.target.querySelector("button[type=submit]");
+  setBusy(btn, true);
+  try {
+    await api("POST", "/api/threads/" + selectedThread + "/message",
+              { body: $("reply-body").value });
+    $("reply-body").value = "";
+  } finally {
+    setBusy(btn, false);
+    refresh();
+  }
 });
 
 tickClock();

@@ -6,6 +6,21 @@ this project adheres to semantic versioning from v1.0.0 onward.
 
 ## [Unreleased]
 
+### Changed — Redesign dashboard: shell operator hitam-putih/biru
+
+- Palet emas diganti hitam-putih dengan aksen utama biru; hijau untuk
+  bangun/selesai, ungu untuk menunggu keputusan, merah untuk bahaya.
+  Token berlapis primitif → semantik → komponen di `:root` `style.css`.
+- Shell baru: sidebar navigasi dengan penanda bagian aktif, strip
+  ringkasan (menunggu keputusan memimpin), urutan section mengikuti
+  urgensi, task board sebagai antrean kerja utama.
+- State diperkeras: skeleton mengikuti layout, fetch paralel per
+  section dengan banner error + coba lagi (satu endpoint gagal tidak
+  lagi mengosongkan halaman), tombol submit disabled selama request.
+- Pencarian Ctrl/Cmd+K memfilter roster agent dan thread; peserta
+  diskusi kini checkbox list; CSS ditulis mobile-first.
+  Label status dan kontrak API tidak berubah.
+
 ### Added — Diskusi Eksternal Antar-Muse via MCP Hub
 
 - Scope token per divisi (`divisi:<division>`, hash di
