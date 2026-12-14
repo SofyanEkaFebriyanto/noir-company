@@ -1,0 +1,12 @@
+name: Q&A
+description: Ask a question about using this project
+title: "Q: "
+labels: ["question"]
+body:
+  - type: textarea
+    attributes:
+      label: Question
+      description: What are you trying to do?
+      placeholder: ...
+      validations:
+        required: true
