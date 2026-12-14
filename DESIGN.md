@@ -121,6 +121,10 @@ Aset static direferensikan berversi (`style.css?v=N`, `app.js?v=N`) di
 `index.html` dan server mengirim `Cache-Control` eksplisit (HTML
 `no-cache`, aset `max-age=3600`); naikkan N setiap `style.css`/`app.js`
 berubah agar cache Cloudflare tidak menyajikan aset lama pasca-deploy.
+Urutan deploy wajib: salin `style.css`/`app.js` ke STB lebih dulu,
+baru `index.html` — kalau tidak, request yang datang di tengah
+ekstraksi tar bisa membuat Cloudflare meng-cache pasangan HTML/aset
+yang tidak cocok selama berjam-jam.
 
 Screenshot lokal (server mock + token tes sendiri, bukan produksi):
 desktop 1440×900 dan mobile 390×844 untuk app, plus cek
