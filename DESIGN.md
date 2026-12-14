@@ -113,6 +113,11 @@ Gaya dasar adalah layout ponsel; layar lebar ditumpuk lewat `min-width`.
 
 ## Verifikasi visual
 
+Aset static direferensikan berversi (`style.css?v=N`, `app.js?v=N`) di
+`index.html` dan server mengirim `Cache-Control` eksplisit (HTML
+`no-cache`, aset `max-age=3600`); naikkan N setiap `style.css`/`app.js`
+berubah agar cache Cloudflare tidak menyajikan aset lama pasca-deploy.
+
 Screenshot lokal (server mock + token tes sendiri, bukan produksi):
 desktop 1440×900 dan mobile 390×844 untuk app, plus cek
 `scrollWidth - clientWidth === 0` dan console error kosong. Terakhir

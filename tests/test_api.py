@@ -42,6 +42,18 @@ class TestApi(unittest.TestCase):
         self.assertEqual(self.call("POST","/api/kill-switch",
                                    "bos-secret",{"on":True})[0], 200)
 
+    def test_static_cache_headers(self):
+        # HTML tidak boleh lengket di cache CDN/browser; aset berversi
+        # boleh dicache terbatas. Tanpa ini Cloudflare menyajikan CSS
+        # lama berjam-jam setelah deploy (cache HIT default 4 jam).
+        for path, needle in [("/", "no-cache"),
+                             ("/static/style.css?v=2", "max-age=3600")]:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{self.port}{path}")
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertEqual(r.status, 200)
+                self.assertIn(needle, r.headers.get("Cache-Control", ""))
+
     def test_health_public(self):
         code, data = self.call("GET", "/api/health")
         self.assertEqual(code, 200)

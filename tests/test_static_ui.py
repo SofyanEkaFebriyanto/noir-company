@@ -59,6 +59,10 @@ class TestStaticUiContract(unittest.TestCase):
         self.assertIn("skel", self.html)
         self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
 
+    def test_asset_references_are_versioned(self):
+        self.assertIn('href="/static/style.css?v=', self.html)
+        self.assertIn('src="/static/app.js?v=', self.html)
+
     def test_participants_are_checkboxes_not_multi_select(self):
         self.assertNotIn('id="discussion-participants" multiple', self.html)
         self.assertIn('id="participant-options"', self.html)

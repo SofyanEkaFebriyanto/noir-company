@@ -581,6 +581,15 @@ def make_handler(app):
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            # Tanpa header ini Cloudflare memakai TTL default 4 jam
+            # untuk .css/.js dan menyajikan aset lama pasca-deploy.
+            # HTML selalu revalidasi; aset (direferensikan berversi
+            # ?v=N di index.html) boleh dicache 1 jam.
+            if path == "/":
+                self.send_header("Cache-Control", "no-cache")
+            else:
+                self.send_header(
+                    "Cache-Control", "public, max-age=3600")
             self.end_headers()
             self.wfile.write(data)
 
